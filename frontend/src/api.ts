@@ -982,3 +982,123 @@ export async function sendChatMessage(id: string, content: string): Promise<Send
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   return res.json();
 }
+
+// ------------------------------------------------------------------
+// Calorie tracking
+// ------------------------------------------------------------------
+
+export type MealSlot = "breakfast" | "lunch" | "dinner" | "snack";
+export type Sex = "male" | "female";
+export type Activity = "sedentary" | "light" | "moderate" | "active" | "very_active";
+
+export interface Per100 { kcal: number; protein_g: number; carbs_g: number; fat_g: number }
+export interface FoodItem {
+  name: string;
+  grams: number;
+  fdc_id: number | null;
+  per100: Per100;
+  estimated: boolean;
+}
+export interface FoodDraft { title: string; slot: MealSlot; items: FoodItem[] }
+export interface Totals { kcal: number; protein_g: number; carbs_g: number; fat_g: number }
+export interface Targets extends Totals { bmr: number; tdee: number; floored: boolean }
+export interface FoodEntry {
+  id: string;
+  eaten_on: string;
+  slot: MealSlot;
+  title: string;
+  source: string;
+  items: FoodItem[];
+  totals: Totals;
+}
+export interface DayLog { date: string; targets: Targets | null; totals: Totals; entries: FoodEntry[] }
+export interface BodyProfile {
+  sex: Sex | null;
+  birth_year: number | null;
+  height_cm: number | null;
+  activity: Activity;
+  goal_weight_kg: number | null;
+  weekly_loss_kg: number;
+  kcal_target_override: number | null;
+}
+export interface BodyProfileOut extends BodyProfile {
+  current_weight_kg: number | null;
+  targets: Targets | null;
+  weeks_to_goal: number | null;
+}
+export interface WeightPoint { logged_on: string; weight_kg: number }
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`;
+    try { const b = await res.json(); if (b?.detail) msg = typeof b.detail === "string" ? b.detail : msg; } catch { /* keep status */ }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+export function itemTotals(items: FoodItem[]): Totals {
+  const t: Totals = { kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0 };
+  for (const it of items) {
+    const f = it.grams / 100;
+    t.kcal += it.per100.kcal * f;
+    t.protein_g += it.per100.protein_g * f;
+    t.carbs_g += it.per100.carbs_g * f;
+    t.fat_g += it.per100.fat_g * f;
+  }
+  return t;
+}
+
+export async function fetchDay(date: string): Promise<DayLog> {
+  return json(await authFetch(`/tracking/day?date=${date}`));
+}
+
+export async function parseFood(text: string, files: File[], slot: MealSlot): Promise<FoodDraft> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  const fd = new FormData();
+  fd.append("text", text);
+  fd.append("slot", slot);
+  fd.append("locale", activeLocale());
+  for (const f of files) fd.append("files", await toJpeg(f), "food.jpg");
+  return json(await fetch(`${BASE}/tracking/parse`, {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: fd,
+  }));
+}
+
+export async function saveFoodEntry(body: {
+  eaten_on: string;
+  slot: MealSlot;
+  title: string;
+  source: "text" | "photo" | "manual";
+  items: FoodItem[];
+  manual?: Totals;
+}): Promise<FoodEntry> {
+  return json(await authFetch("/tracking/entries", { method: "POST", body: JSON.stringify(body) }));
+}
+
+export async function deleteFoodEntry(id: string): Promise<void> {
+  const res = await authFetch(`/tracking/entries/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+}
+
+export async function fetchBodyProfile(): Promise<BodyProfileOut> {
+  return json(await authFetch("/tracking/profile"));
+}
+
+export async function saveBodyProfile(p: BodyProfile): Promise<BodyProfileOut> {
+  return json(await authFetch("/tracking/profile", { method: "PUT", body: JSON.stringify(p) }));
+}
+
+export async function fetchWeights(days = 90): Promise<WeightPoint[]> {
+  return json(await authFetch(`/tracking/weight?days=${days}`));
+}
+
+export async function saveWeight(logged_on: string, weight_kg: number): Promise<WeightPoint> {
+  return json(await authFetch("/tracking/weight", {
+    method: "PUT",
+    body: JSON.stringify({ logged_on, weight_kg }),
+  }));
+}

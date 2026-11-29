@@ -15,6 +15,7 @@ import { profileWizardSv } from "../sections/profileWizard";
 import { tourSv } from "../sections/tour";
 import { dateRangeSv } from "../sections/dateRange";
 import { connectorSv } from "../sections/connector";
+import { todaySv } from "../sections/today";
 
 export const sv: Resources = {
   common: {
@@ -39,6 +40,7 @@ export const sv: Resources = {
   },
 
   nav: {
+    today: "Idag",
     plan: "Matsedel",
     recipes: "Recept",
     explore: "Utforska",
@@ -142,6 +144,7 @@ export const sv: Resources = {
   tour: tourSv,
   dateRange: dateRangeSv,
   connector: connectorSv,
+  today: todaySv,
 };
 
 export default sv;

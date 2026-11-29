@@ -1,7 +1,6 @@
-"""LLM-powered recipe generation using PydanticAI + OpenAI (Postgres-backed)."""
+"""LLM-powered recipe generation using PydanticAI + Claude (Postgres-backed)."""
 
 import asyncio
-import os
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -132,16 +131,11 @@ async def _search_usda_fallback(query: str, limit: int = 25) -> list[dict]:
     ]
 
 
-_MODEL_RAW = os.getenv("OPENAI_RECIPE_MODEL", "gpt-4o-mini")
-# Prefix with "openai:" if the user gave a bare model name. The .env.example
-# encourages "gpt-4o-mini"; PydanticAI normally infers the provider, but
-# being explicit removes a class of "agent silently picked wrong provider"
-# bugs.
-_MODEL = _MODEL_RAW if ":" in _MODEL_RAW else f"openai:{_MODEL_RAW}"
+from api.llm import MODEL as _MODEL, structured  # noqa: E402
 
 agent = Agent(
     _MODEL,
-    output_type=GeneratedRecipe,
+    output_type=structured(GeneratedRecipe),
     system_prompt=(
         "You are an experienced chef generating detailed, restaurant-quality recipes "
         "for a meal planning app. You MUST use the search_ingredients tool to find "
@@ -239,9 +233,9 @@ def _avoidance_directive(
 
 
 async def _run_with_retry(agent_obj, user_input, *, retries: int = 4):
-    """Run a pydantic-ai agent, retrying on OpenAI 429 rate-limit errors — the
-    org's shared per-minute token bucket (TPM) refills within ~1s, so a short
-    backoff turns a transient 429 into a success."""
+    """Run a pydantic-ai agent, retrying on 429 rate-limit errors — the org's
+    per-minute token bucket refills quickly, so a short backoff turns a
+    transient 429 into a success."""
     for attempt in range(retries):
         try:
             return await agent_obj.run(user_input)
@@ -289,7 +283,7 @@ _VISION_SYSTEM = (
     "Write the name, ingredient names, and steps in the language requested."
 )
 
-vision_agent = Agent(_MODEL, output_type=GeneratedRecipe, system_prompt=_VISION_SYSTEM)
+vision_agent = Agent(_MODEL, output_type=structured(GeneratedRecipe), system_prompt=_VISION_SYSTEM)
 
 
 @vision_agent.tool_plain
@@ -301,7 +295,7 @@ async def vision_search_ingredients(query: str) -> str:
 
 def _prep_image(raw: bytes, max_px: int = 1536) -> bytes:
     """Downscale + re-encode an uploaded photo to JPEG so the vision call stays
-    cheap and the format is one OpenAI accepts. Falls back to the raw bytes."""
+    cheap and the format is one every vision model accepts. Falls back to the raw bytes."""
     try:
         from io import BytesIO
         from PIL import Image

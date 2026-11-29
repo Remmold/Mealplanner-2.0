@@ -19,6 +19,7 @@ import { profileWizardEn } from "../sections/profileWizard";
 import { tourEn } from "../sections/tour";
 import { dateRangeEn } from "../sections/dateRange";
 import { connectorEn } from "../sections/connector";
+import { todayEn } from "../sections/today";
 
 export const en = {
   common: {
@@ -43,6 +44,7 @@ export const en = {
   },
 
   nav: {
+    today: "Today",
     plan: "Meal Plan",
     recipes: "Recipes",
     explore: "Explore",
@@ -147,6 +149,7 @@ export const en = {
   tour: tourEn,
   dateRange: dateRangeEn,
   connector: connectorEn,
+  today: todayEn,
 };
 
 export default en;

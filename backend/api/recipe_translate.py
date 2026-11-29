@@ -9,17 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 
 from pydantic import BaseModel
 from pydantic_ai import Agent
 
 from api.db import service_tx
+from api.llm import MODEL as _MODEL, structured
 
 log = logging.getLogger("recipe_translate")
-
-_MODEL_RAW = os.getenv("OPENAI_RECIPE_MODEL", "gpt-4o-mini")
-_MODEL = _MODEL_RAW if ":" in _MODEL_RAW else f"openai:{_MODEL_RAW}"
 
 _LANG = {"en": "English", "sv": "Swedish"}
 SUPPORTED = ("en", "sv")
@@ -32,7 +29,7 @@ class _Translation(BaseModel):
 
 _translator = Agent(
     _MODEL,
-    output_type=_Translation,
+    output_type=structured(_Translation),
     system_prompt=(
         "You translate a recipe's NAME and INSTRUCTION steps into a target "
         "language for a meal-planning app.\n"

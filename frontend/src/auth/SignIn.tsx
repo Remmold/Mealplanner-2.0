@@ -21,15 +21,6 @@ export default function SignIn({ redirectTo }: Props) {
 
   const target = redirectTo ?? window.location.origin;
 
-  async function signInWithGoogle() {
-    setError(null);
-    const { error: err } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: target },
-    });
-    if (err) setError(err.message);
-  }
-
   async function signInWithEmail(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -70,12 +61,6 @@ export default function SignIn({ redirectTo }: Props) {
           </div>
         ) : (
           <>
-            <Button variant="primary" block onClick={signInWithGoogle}>
-              {t("signin.continueWithGoogle")}
-            </Button>
-
-            <div className="auth-divider">{t("signin.divider")}</div>
-
             <form onSubmit={signInWithEmail}>
               <Field>
                 <span>{t("signin.emailLabel")}</span>
@@ -90,7 +75,7 @@ export default function SignIn({ redirectTo }: Props) {
               </Field>
               <Button
                 type="submit"
-                variant="accent"
+                variant="primary"
                 block
                 disabled={sending || !email.trim()}
                 className="mt-3"

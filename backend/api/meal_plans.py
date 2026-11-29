@@ -355,7 +355,7 @@ class _PlannedWeek(BaseModel):
     meals: list[_PlannedMeal]
 
 
-_PLAN_MODEL = os.getenv("OPENAI_RECIPE_MODEL", "openai:gpt-4o")
+from api.llm import MODEL as _PLAN_MODEL, structured  # noqa: E402
 
 
 def _label_cells(cells, start_date: date) -> str:
@@ -1028,7 +1028,7 @@ async def generate_meal_plan(
 
             planner = Agent(
                 _PLAN_MODEL,
-                output_type=_PlannedWeek,
+                output_type=structured(_PlannedWeek),
                 system_prompt=planner_system_prompt,
                 tools=build_planner_search_tools(ctx),
             )
@@ -1397,7 +1397,7 @@ async def regenerate_meal_plan(
             f"  * {s}: portions={sc.portions}" for s, sc in slot_by_name.items()
         )
         planner = Agent(
-            _PLAN_MODEL, output_type=_PlannedWeek,
+            _PLAN_MODEL, output_type=structured(_PlannedWeek),
             system_prompt=_planner_system_prompt(slot_rules, lunchbox_mode),
             tools=build_planner_search_tools(ctx),
         )

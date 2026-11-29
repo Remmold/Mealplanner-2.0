@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, CalendarDays, Compass, LogOut, ShoppingCart, Sparkles, Users, Wrench } from "lucide-react";
+import { BookOpen, CalendarDays, Compass, Flame, LogOut, ShoppingCart, Sparkles, Users, Wrench } from "lucide-react";
 import { onNavigate, dataChanged } from "./api";
 import { loadIngredientNamesSv } from "./i18n/ingredientNames";
 import { LANG_STORAGE_KEY } from "./i18n";
@@ -22,22 +22,22 @@ import Chat from "./components/Chat";
 import Profile from "./components/Profile";
 import Explore from "./components/Explore";
 import Admin from "./components/Admin";
+import Today from "./components/Today";
 
-type Tab = "plan" | "recipe" | "explore" | "shopping" | "profile" | "admin";
+type Tab = "today" | "plan" | "recipe" | "explore" | "shopping" | "profile" | "admin";
 
-// Meal Plan is the primary surface — it's where the value-prop starts
-// (plan the week -> shopping list). Recipes is a supporting library.
+// Calorie tracking (Today) is the primary surface. Plan, recipes, explore and
+// shopping are hidden from the nav but kept routable (deep links + chat
+// navigation still reach them) — dormant, not deleted.
 // `labelKey` is a const i18n key so the typed t() accepts it directly.
 const TABS = [
-  { id: "plan",       labelKey: "nav.plan" },
-  { id: "recipe",     labelKey: "nav.recipes" },
-  { id: "explore",    labelKey: "nav.explore" },
-  { id: "shopping",   labelKey: "nav.shopping" },
+  { id: "today",      labelKey: "nav.today" },
   { id: "profile",    labelKey: "nav.household" },
 ] as const satisfies { id: Tab; labelKey: string }[];
 
 // Icons for the mobile bottom-nav (the desktop top-nav is text-only).
 const TAB_ICONS: Record<Tab, ComponentType<{ size?: number }>> = {
+  today: Flame,
   plan: CalendarDays,
   recipe: BookOpen,
   explore: Compass,
@@ -47,9 +47,10 @@ const TAB_ICONS: Record<Tab, ComponentType<{ size?: number }>> = {
 };
 
 // URL ↔ tab mapping. Keep paths singular-noun-style to match the existing
-// `recipe_id` deep link. Anything else falls through to "plan".
+// `recipe_id` deep link. Anything else falls through to "today".
 const PATH_TO_TAB: Record<string, Tab> = {
-  "": "plan",
+  "": "today",
+  "today": "today",
   "plan": "plan",
   "recipes": "recipe",
   "explore": "explore",
@@ -65,18 +66,19 @@ function parseRoute(pathname: string): Route {
   if (seg[0] === "recipes" && seg[1]) {
     return { tab: "recipe", recipeId: decodeURIComponent(seg[1]) };
   }
-  const tab = PATH_TO_TAB[seg[0] ?? ""] ?? "plan";
+  const tab = PATH_TO_TAB[seg[0] ?? ""] ?? "today";
   return { tab, recipeId: null };
 }
 
 function buildRoute(tab: Tab, recipeId: string | null): string {
   if (tab === "recipe") return recipeId ? `/recipes/${encodeURIComponent(recipeId)}` : "/recipes";
+  if (tab === "today") return "/today";
   if (tab === "plan") return "/plan";
   if (tab === "explore") return "/explore";
   if (tab === "shopping") return "/shopping";
   if (tab === "profile") return "/profile";
   if (tab === "admin") return "/admin";
-  return "/plan";
+  return "/today";
 }
 
 // The OAuth consent screen Supabase's OAuth 2.1 server redirects to during a
@@ -143,7 +145,7 @@ export default function App() {
   const [tourSeen, setTourSeen] = useState(welcomeTourSeen);
   const [legalOpen, setLegalOpen] = useState<"privacy" | "terms" | null>(null);
 
-  // Normalise the URL on first paint so refreshes always land on /plan,
+  // Normalise the URL on first paint so refreshes always land on /today,
   // /recipes, etc. — not the bare "/" we may have started at.
   useEffect(() => {
     // The consent route owns its own URL (carries ?authorization_id=…); never
@@ -345,6 +347,7 @@ export default function App() {
       </header>
 
       <main className="content">
+        {tab === "today" && <Today />}
         {tab === "recipe" && (
           <RecipeBuilder
             initialRecipeId={initialRecipeId}

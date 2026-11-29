@@ -20,9 +20,9 @@ from typing import Optional
 from uuid import UUID
 
 import asyncpg
-from fastapi import Depends, HTTPException
+from fastapi import HTTPException
 
-from api.db import get_pool, service_tx
+from api.db import service_tx
 
 
 # ----------------------------------------------------------------------------
@@ -30,20 +30,21 @@ from api.db import get_pool, service_tx
 # ----------------------------------------------------------------------------
 
 # How many credits each kind of AI action costs.
-# Calibrated for gpt-4o-mini (~$0.0015 / recipe-gen-equivalent).
+# Calibrated for Claude Opus 5.5 (~$0.02 per food log / recipe-gen-equivalent).
 ACTION_COST: dict[str, float] = {
     "recipe_gen": 1.0,
     "chat_turn":  0.5,
     "weekly_plan": 7.0,  # used as a default estimate when planner doesn't know yet
+    "food_log":   1.0,
 }
 
 # Free monthly grant per household — env-configurable so we can tune in prod
 # without a redeploy.
-MONTHLY_GRANT = float(os.environ.get("MONTHLY_CREDIT_GRANT", "30"))
+MONTHLY_GRANT = float(os.environ.get("MONTHLY_CREDIT_GRANT", "1000"))
 
 # Translation between abstract credits and dollars (for the global kill-switch).
-# 1 credit ≈ one gpt-4o-mini recipe generation ≈ $0.0015.
-CREDIT_USD_VALUE = float(os.environ.get("CREDIT_USD_VALUE", "0.0015"))
+# 1 credit ≈ one Opus 5.5 food log ≈ $0.02.
+CREDIT_USD_VALUE = float(os.environ.get("CREDIT_USD_VALUE", "0.02"))
 
 # Global month-to-date USD spend ceiling. Crossing this trips the kill-switch
 # and AI endpoints start returning 503.
@@ -73,7 +74,7 @@ class InsufficientCredits(HTTPException):
 
 
 class GlobalBudgetTripped(HTTPException):
-    """Raised when month-to-date OpenAI spend has crossed MONTHLY_BUDGET_USD."""
+    """Raised when month-to-date AI spend has crossed MONTHLY_BUDGET_USD."""
 
     def __init__(self, spent_usd: float):
         super().__init__(

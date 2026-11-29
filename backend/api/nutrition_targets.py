@@ -1,0 +1,85 @@
+"""Daily calorie + macro targets from a body profile (pure functions, no I/O).
+
+BMR is Mifflin-St Jeor; TDEE = BMR × activity factor; the target subtracts the
+deficit implied by the chosen weekly loss (≈7700 kcal per kg of body fat),
+floored so an aggressive goal can't produce a crash diet. Protein is set per kg
+of body weight (protects muscle in a deficit), fat at a fixed share of energy,
+carbs take the remainder.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+Sex = Literal["male", "female"]
+Activity = Literal["sedentary", "light", "moderate", "active", "very_active"]
+
+ACTIVITY_FACTOR: dict[str, float] = {
+    "sedentary": 1.2,
+    "light": 1.375,
+    "moderate": 1.55,
+    "active": 1.725,
+    "very_active": 1.9,
+}
+
+KCAL_PER_KG_FAT = 7700.0
+KCAL_FLOOR: dict[str, int] = {"male": 1500, "female": 1200}
+PROTEIN_G_PER_KG = 1.6
+FAT_SHARE = 0.30
+
+
+@dataclass(frozen=True)
+class Targets:
+    kcal: int
+    protein_g: int
+    carbs_g: int
+    fat_g: int
+    bmr: int
+    tdee: int
+    floored: bool
+
+
+def bmr_mifflin(sex: Sex, weight_kg: float, height_cm: float, age: int) -> float:
+    base = 10 * weight_kg + 6.25 * height_cm - 5 * age
+    return base + 5 if sex == "male" else base - 161
+
+
+def compute_targets(
+    *,
+    sex: Sex,
+    weight_kg: float,
+    height_cm: float,
+    age: int,
+    activity: Activity,
+    weekly_loss_kg: float,
+    kcal_override: int | None = None,
+) -> Targets:
+    bmr = bmr_mifflin(sex, weight_kg, height_cm, age)
+    tdee = bmr * ACTIVITY_FACTOR[activity]
+    if kcal_override:
+        kcal = float(kcal_override)
+        floored = False
+    else:
+        raw = tdee - weekly_loss_kg * KCAL_PER_KG_FAT / 7
+        kcal = max(raw, KCAL_FLOOR[sex])
+        floored = raw < KCAL_FLOOR[sex]
+
+    protein_g = PROTEIN_G_PER_KG * weight_kg
+    fat_g = kcal * FAT_SHARE / 9
+    carbs_g = max(0.0, (kcal - protein_g * 4 - fat_g * 9) / 4)
+    return Targets(
+        kcal=round(kcal),
+        protein_g=round(protein_g),
+        carbs_g=round(carbs_g),
+        fat_g=round(fat_g),
+        bmr=round(bmr),
+        tdee=round(tdee),
+        floored=floored,
+    )
+
+
+def weeks_to_goal(weight_kg: float, goal_kg: float | None, weekly_loss_kg: float) -> float | None:
+    if goal_kg is None or weekly_loss_kg <= 0 or weight_kg <= goal_kg:
+        return None
+    return (weight_kg - goal_kg) / weekly_loss_kg

@@ -34,7 +34,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
-_MODEL = os.getenv("OPENAI_RECIPE_MODEL", "openai:gpt-4o")
+from api.llm import MODEL as _MODEL  # noqa: E402
 
 _SYSTEM_PROMPT_BASE = (
     "You are a helpful kitchen assistant inside the Mealplanner meal-planning app. "

@@ -1,10 +1,8 @@
 // Sign-in screen strings.
 export const signinEn = {
   // Google OAuth
-  continueWithGoogle: "Continue with Google",
 
   // Divider between Google and email sign-in
-  divider: "or",
 
   // Magic-link email form
   emailLabel: "Email",
@@ -23,10 +21,8 @@ export const signinEn = {
 
 export const signinSv: typeof signinEn = {
   // Google OAuth
-  continueWithGoogle: "Fortsätt med Google",
 
   // Divider between Google and email sign-in
-  divider: "eller",
 
   // Magic-link email form
   emailLabel: "E-post",
