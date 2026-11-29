@@ -29,4 +29,6 @@ COPY backend/pipeline ./pipeline
 RUN mkdir -p ingredient_images recipe_images
 
 EXPOSE 8000
-CMD ["/app/.venv/bin/uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Behind the VPS edge proxy (reached over Docker networks only, no host port):
+# trust its X-Forwarded-Proto so redirects like /mcp -> /mcp/ keep https.
+CMD ["/app/.venv/bin/uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000",      "--proxy-headers", "--forwarded-allow-ips", "*"]
