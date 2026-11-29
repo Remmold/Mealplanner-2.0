@@ -27,6 +27,7 @@ agent's own question UI per the server instructions — see _AGENT_INSTRUCTIONS.
 from __future__ import annotations
 
 import os
+from urllib.parse import urlparse
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
@@ -40,15 +41,24 @@ from api.auth import CurrentUser, _decode
 from api.db import service_tx
 from api.pending_actions import _EXECUTORS as _PENDING_EXECUTORS, execute as _execute_pending
 
+# In production the public origin (HEARTH_PUBLIC_URL, https) is where remote MCP
+# clients reach this server, so it anchors the resource URL and joins the Host
+# allowlist below. Local dev's HEARTH_PUBLIC_URL is the Vite origin (http), while
+# MCP is served by the backend on 127.0.0.1:8000 — so only https counts.
+_PUBLIC_URL = os.getenv("HEARTH_PUBLIC_URL", "").strip().rstrip("/")
+_PUBLIC_HOST = urlparse(_PUBLIC_URL).netloc if _PUBLIC_URL.startswith("https://") else ""
+
 # FastMCP enforces DNS-rebinding protection (Host/Origin allowlist). Empty lists
-# block everything, so allow the hosts the agent actually calls. Override via
-# HEARTH_MCP_ALLOWED_HOSTS (comma-separated host[:port]) when deploying behind a
-# real domain; set HEARTH_MCP_DISABLE_HOST_CHECK=1 to turn the guard off.
+# block everything, so allow the hosts the agent actually calls: localhost (the
+# in-process chat agent and local dev) plus the public host. Override via
+# HEARTH_MCP_ALLOWED_HOSTS (comma-separated host[:port]); set
+# HEARTH_MCP_DISABLE_HOST_CHECK=1 to turn the guard off.
 _allowed_hosts = [
     h.strip()
     for h in os.getenv(
         "HEARTH_MCP_ALLOWED_HOSTS",
-        "127.0.0.1:8000,localhost:8000,127.0.0.1,localhost",
+        ",".join(filter(None, ["127.0.0.1:8000", "localhost:8000", "127.0.0.1", "localhost",
+                               _PUBLIC_HOST])),
     ).split(",")
     if h.strip()
 ]
@@ -59,13 +69,15 @@ _transport_security = TransportSecuritySettings(
     + [f"https://{h}" for h in _allowed_hosts],
 )
 
-# OAuth 2.1 Resource Server config. The issuer is the Supabase project's auth
-# server (which actually logs the user in + issues/refreshes tokens); the
+# OAuth 2.1 Resource Server config. The issuer is the auth server (self-hosted
+# GoTrue) (which actually logs the user in + issues/refreshes tokens); the
 # resource URL identifies THIS server and anchors its RFC 9728 metadata.
 _ISSUER_URL = os.getenv("HEARTH_MCP_ISSUER_URL") or (
     f"{os.getenv('SUPABASE_URL', '').rstrip('/')}/auth/v1"
 )
-_RESOURCE_URL = os.getenv("HEARTH_MCP_RESOURCE_URL", "http://127.0.0.1:8000/mcp")
+_RESOURCE_URL = os.getenv("HEARTH_MCP_RESOURCE_URL") or (
+    f"{_PUBLIC_URL}/mcp" if _PUBLIC_HOST else "http://127.0.0.1:8000/mcp"
+)
 
 
 class SupabaseTokenVerifier:
