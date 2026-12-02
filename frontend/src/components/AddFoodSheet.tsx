@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Barcode, Camera, Clock, Flame, Heart, Plus, Sparkles, X } from "lucide-react";
+import { Barcode, Camera, Clock, Flame, Heart, PackagePlus, Plus, Sparkles, X } from "lucide-react";
 import {
   deleteFavorite, fetchFavorites, fetchRecentFoods, logFoods, lookupBarcode, parseFood, saveFavorite,
   searchFoods, type DraftItem, type EntrySource, type Food, type FoodDraft, type FoodHit, type MealSlot,
 } from "../api";
 import { foodName, formatPortion, gramsFor, totalsFor } from "../lib/servings";
 import BarcodeScanner from "./BarcodeScanner";
+import CustomFoodForm from "./CustomFoodForm";
 import FoodDetail from "./FoodDetail";
 import FoodDraftReview from "./FoodDraftReview";
 import {
@@ -21,6 +22,7 @@ type Step =
   | { kind: "draft"; draft: FoodDraft; source: EntrySource }
   | { kind: "scan" }
   | { kind: "notFound"; code: string }
+  | { kind: "custom"; barcode?: string; name?: string }
   | { kind: "quick" };
 
 function PhotoPreview({ file }: { file: File }) {
@@ -207,6 +209,7 @@ export default function AddFoodSheet({
     draft: t("today.reviewTitle"),
     scan: t("today.scanTitle"),
     notFound: t("today.scanTitle"),
+    custom: t("today.customTitle"),
     quick: t("today.quickAddTitle"),
   };
 
@@ -265,9 +268,14 @@ export default function AddFoodSheet({
             <Empty>
               <p className="m-0">{emptyText}</p>
               {searching && (
-                <Button size="sm" className="mt-3" onClick={() => { setText(q); setStep({ kind: "ai" }); }}>
-                  <Sparkles size={16} /><span className="ml-1">{t("today.describeQuery", { q })}</span>
-                </Button>
+                <div className="row-2 wrap mt-3 justify-center">
+                  <Button size="sm" onClick={() => { setText(q); setStep({ kind: "ai" }); }}>
+                    <Sparkles size={16} /><span className="ml-1">{t("today.describeQuery", { q })}</span>
+                  </Button>
+                  <Button size="sm" onClick={() => setStep({ kind: "custom", name: q.trim() })}>
+                    <PackagePlus size={16} /><span className="ml-1">{t("today.createProduct")}</span>
+                  </Button>
+                </div>
               )}
             </Empty>
           )}
@@ -361,13 +369,24 @@ export default function AddFoodSheet({
       {step.kind === "notFound" && (
         <div className="col">
           <p className="m-0">{t("today.barcodeNotFound", { code: step.code })}</p>
-          <Button onClick={() => setStep({ kind: "scan" })}>
-            <Barcode size={16} /><span className="ml-1">{t("today.scanAgain")}</span>
+          <Button variant="primary" onClick={() => setStep({ kind: "custom", barcode: step.code })}>
+            <PackagePlus size={16} /><span className="ml-1">{t("today.createProduct")}</span>
           </Button>
-          <Button variant="primary" onClick={() => setStep({ kind: "ai" })}>
+          <Button onClick={() => setStep({ kind: "ai" })}>
             <Sparkles size={16} /><span className="ml-1">{t("today.describeAi")}</span>
           </Button>
+          <Button variant="ghost" onClick={() => setStep({ kind: "scan" })}>
+            <Barcode size={16} /><span className="ml-1">{t("today.scanAgain")}</span>
+          </Button>
         </div>
+      )}
+
+      {step.kind === "custom" && (
+        <CustomFoodForm
+          barcode={step.barcode}
+          initialName={step.name}
+          onCreated={(hit) => setStep({ kind: "detail", hit, source: step.barcode ? "barcode" : "search" })}
+        />
       )}
 
       {step.kind === "quick" && (

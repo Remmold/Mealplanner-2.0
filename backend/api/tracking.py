@@ -20,8 +20,8 @@ from pydantic import BaseModel, Field
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, service_tx, user_tx
 from api.food_catalog import (
-    FoodHit, cached_off, favorite_hits, fetch_off, food_from_row, merge_hits, recent_hits,
-    search_catalogue, store_off, valid_barcode,
+    CustomFoodIn, FoodHit, cached_barcode, catalogue_hit, custom_row, favorite_hits, fetch_off,
+    food_from_row, merge_hits, recent_hits, search_catalogue, store_food, valid_barcode,
 )
 from api.food_parse import FoodDraft, Slot, parse_food
 from api.nutrition_targets import Activity, Sex, compute_targets, meal_targets, weeks_to_goal
@@ -58,7 +58,12 @@ class TargetsOut(BaseModel):
 class BodyProfileOut(BodyProfileIn):
     current_weight_kg: float | None = None
     targets: TargetsOut | None = None
+    meal_targets: dict[str, int] | None = None
     weeks_to_goal: float | None = None
+
+
+class ProfilePreviewIn(BodyProfileIn):
+    current_weight_kg: float | None = Field(None, ge=20, le=400)
 
 
 class WeightIn(BaseModel):
@@ -156,7 +161,14 @@ async def _load_profile(conn, on: date) -> BodyProfileOut:
         weekly_loss_kg=float(row["weekly_loss_kg"]),
         kcal_target_override=row["kcal_target_override"],
     )
-    weight = await _latest_weight(conn, on)
+    return _with_targets(prof, await _latest_weight(conn, on), on)
+
+
+def _with_targets(prof: BodyProfileIn, weight: float | None, on: date) -> BodyProfileOut:
+    """Targets are never stored: every read recomputes them from the profile,
+    the latest weigh-in on or before `on` and the age that year, so they follow
+    each new weight and each settings change (and the preview uses the same
+    path, so the form can't disagree with Today)."""
     out = BodyProfileOut(**prof.model_dump(), current_weight_kg=weight)
     if prof.sex and prof.birth_year and prof.height_cm and weight:
         t = compute_targets(
@@ -167,8 +179,10 @@ async def _load_profile(conn, on: date) -> BodyProfileOut:
             activity=prof.activity,
             weekly_loss_kg=prof.weekly_loss_kg,
             kcal_override=prof.kcal_target_override,
+            goal_weight_kg=prof.goal_weight_kg,
         )
         out.targets = TargetsOut(**t.__dict__)
+        out.meal_targets = meal_targets(t.kcal)
         out.weeks_to_goal = weeks_to_goal(weight, prof.goal_weight_kg, prof.weekly_loss_kg)
     return out
 
@@ -207,6 +221,16 @@ _ENTRY_COLS = (
 async def get_body_profile(user: CurrentUser = Depends(get_current_user)):
     async with user_tx(user) as conn:
         return await _load_profile(conn, date.today())
+
+
+@router.post("/profile/preview", response_model=BodyProfileOut)
+async def preview_body_profile(
+    body: ProfilePreviewIn, user: CurrentUser = Depends(get_current_user)
+):
+    """What the targets would be with these values — nothing is saved. Feeds
+    the goal form's live calculator."""
+    prof = BodyProfileIn(**body.model_dump(exclude={"current_weight_kg"}))
+    return _with_targets(prof, body.current_weight_kg, date.today())
 
 
 @router.put("/profile", response_model=BodyProfileOut)
@@ -285,7 +309,7 @@ async def get_day(
     return DayOut(
         date=day.isoformat(),
         targets=prof.targets,
-        meal_targets=meal_targets(prof.targets.kcal) if prof.targets else None,
+        meal_targets=prof.meal_targets,
         totals=sum_totals([e.totals for e in entries]),
         entries=entries,
     )
@@ -467,11 +491,12 @@ async def delete_favorite(key: str = Query(...), user: CurrentUser = Depends(get
 
 @router.get("/barcode/{code}", response_model=FoodHit)
 async def barcode_lookup(code: str, user: CurrentUser = Depends(get_current_user)):
-    """Catalogue first; a miss asks Open Food Facts and caches the product."""
+    """Catalogue first (hand-entered products, then the Open Food Facts cache);
+    a miss asks Open Food Facts and caches the product."""
     if not valid_barcode(code):
         raise HTTPException(400, "Not a barcode")
     async with service_tx() as conn:
-        row = await cached_off(conn, code)
+        row = await cached_barcode(conn, code)
     if row is None:
         try:
             product = await fetch_off(code)
@@ -480,10 +505,19 @@ async def barcode_lookup(code: str, user: CurrentUser = Depends(get_current_user
         if product is None:
             raise HTTPException(404, "Product not found")
         async with service_tx() as conn:
-            row = await store_off(conn, product)
-    food = food_from_row(row)
+            row = await store_food(conn, "off", product)
+    hit = catalogue_hit(food_from_row(row))
     async with user_tx(user) as conn:
-        favs = {h.food.key for h in await favorite_hits(conn)}
-    unit = food.default_unit
-    return FoodHit(food=food, amount=1 if unit != "g" else 100, unit=unit,
-                   favorite=food.key in favs)
+        hit.favorite = hit.food.key in {h.food.key for h in await favorite_hits(conn)}
+    return hit
+
+
+@router.post("/foods/custom", response_model=FoodHit, status_code=201)
+async def create_custom_food(body: CustomFoodIn, user: CurrentUser = Depends(get_current_user)):
+    """A product typed in from its label. With a barcode, the next scan of it
+    finds this; either way it shows up in search."""
+    if body.barcode is not None and not valid_barcode(body.barcode):
+        raise HTTPException(400, "Not a barcode")
+    async with service_tx() as conn:
+        row = await store_food(conn, "custom", custom_row(body), created_by=user.user_id)
+    return catalogue_hit(food_from_row(row))

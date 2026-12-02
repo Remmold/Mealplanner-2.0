@@ -51,6 +51,54 @@ def test_off_energy_in_kj_is_converted():
     assert row["kcal"] == 500.0 and row["default_unit"] == "forp"
 
 
+def test_off_can_without_serving_size_defaults_to_the_whole_can():
+    row = normalize_off("5000000000000", {
+        "product_name": "Läsk", "quantity": "33 cl", "product_quantity": "330",
+        "product_quantity_unit": "ml", "nutriments": {"energy-kcal_100g": 42},
+    })
+    assert row["liquid"] and row["default_unit"] == "forp"
+
+
+def _custom(**kw):
+    from api.food_catalog import CustomFoodIn
+
+    return CustomFoodIn(**{"name": "Grandiosa X-tra Pepperoni", "kcal": 232, **kw})
+
+
+def test_custom_product_from_a_label():
+    from api.food_catalog import custom_row
+    from api.servings import Food
+
+    row = custom_row(_custom(barcode="7310240000000", brand=" Grandiosa ", protein_g=9.5,
+                             carbs_g=26, fat_g=10, package_g=560))
+    assert row["source_id"] == "7310240000000" and row["brand"] == "Grandiosa"
+    assert row["default_unit"] == "g"
+    food = Food(key="custom:x", name=row["name_sv"], per100={"kcal": row["kcal"]},
+                servings=row["servings"], default_unit=row["default_unit"])
+    assert {s.unit: s.grams for s in food.servings} == {"forp": 560, "g": 1}
+
+
+def test_custom_product_defaults_follow_the_label():
+    from api.food_catalog import custom_row
+
+    assert custom_row(_custom(package_g=560, serving_g=280))["default_unit"] == "portion"
+    assert custom_row(_custom(package_g=45))["default_unit"] == "forp"
+    drink = custom_row(_custom(name="Mango Loco", kcal=48, package_g=500, liquid=True))
+    assert drink["liquid"] and drink["default_unit"] == "forp"
+    assert {s["unit"] for s in drink["servings"]} >= {"forp", "glas", "dl", "ml", "g"}
+    assert custom_row(_custom())["source_id"].startswith("u")
+    assert custom_row(_custom())["default_unit"] == "g"
+
+
+def test_custom_product_rejects_impossible_values():
+    import pytest
+    from pydantic import ValidationError
+
+    for bad in ({"kcal": 1200}, {"name": ""}, {"fat_g": 150}, {"package_g": 0}):
+        with pytest.raises(ValidationError):
+            _custom(**bad)
+
+
 def test_off_product_without_name_or_energy_is_rejected():
     assert normalize_off("12345678", {"product_name": "X", "nutriments": {}}) is None
     assert normalize_off("12345678", {"nutriments": {"energy-kcal_100g": 100}}) is None

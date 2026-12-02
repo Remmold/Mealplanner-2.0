@@ -43,6 +43,34 @@ def test_liquids_get_ml_dl_glas_from_density():
     assert s == {"glas": 206, "dl": 103, "ml": 1.03, "g": 1}
 
 
+def _units(food):
+    return {s.unit: s.grams for s in food.servings}
+
+
+def test_slices_and_pieces_are_also_countable_in_st():
+    assert _units(_food(("skiva", 13), ("g", 1)))["st"] == 13
+    assert _units(_food(("bit", 25), ("g", 1)))["st"] == 25
+    crisp = _food(("skiva", 12), ("g", 1))
+    assert grams_for(crisp, 2, "st") == grams_for(crisp, 2, "skiva") == 24
+
+
+def test_single_serving_pack_is_one_st_but_a_litre_is_not():
+    assert _units(_food(("forp", 45), ("g", 1)))["st"] == 45
+    assert "st" not in _units(_food(("forp", 1000), ("g", 1)))
+
+
+def test_existing_st_is_kept_and_portions_do_not_become_st():
+    egg = _food(("st", 55), ("skiva", 10), ("g", 1))
+    assert _units(egg)["st"] == 55 and [s.unit for s in egg.servings].count("st") == 1
+    assert "st" not in _units(_food(("portion", 300), ("dl", 60), ("g", 1)))
+
+
+def test_derived_st_survives_a_snapshot_round_trip():
+    food = _food(("skiva", 40), ("g", 1))
+    again = Food(**food.model_dump())
+    assert [s.unit for s in again.servings] == ["st", "skiva", "g"]
+
+
 def test_meal_budgets_add_up_to_the_daily_target():
     assert sum(MEAL_SPLIT.values()) == pytest.approx(1)
     for kcal in (1200, 1501, 2001, 2777):

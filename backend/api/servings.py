@@ -7,7 +7,7 @@ totals are always recomputed here from the snapshot, never taken from a client.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # unit key -> (Swedish label, English label). Order = display order.
 UNITS: dict[str, tuple[str, str]] = {
@@ -48,6 +48,10 @@ BOUNDS: dict[str, tuple[float, float]] = {
 
 LIQUID_UNITS = ("ml", "dl", "glas")
 
+# "1 st" of a packaged product means the whole pack only for single servings
+# (a candy bar, a 33 cl can); nobody logs a litre of yoghurt as "1 st".
+SINGLE_PACK_MAX_G = 500.0
+
 
 class Per100(BaseModel):
     kcal: float = Field(ge=0)
@@ -76,6 +80,22 @@ class Food(BaseModel):
     servings: list[Serving]
     default_unit: str = "g"
     estimated: bool = False
+
+    @model_validator(mode="after")
+    def _countable_in_st(self) -> Food:
+        """People count slices and pieces as "st" ("2 st knäckebröd"), so a food
+        that comes in skiva, bit or a single-serving pack always offers st with
+        the same weight. Applied here so catalogue rows, logged snapshots and
+        AI drafts all get it without rewriting stored data."""
+        if any(s.unit == "st" for s in self.servings):
+            return self
+        by_unit = {s.unit: s.grams for s in self.servings}
+        grams = by_unit.get("skiva") or by_unit.get("bit")
+        if grams is None and by_unit.get("forp", SINGLE_PACK_MAX_G + 1) <= SINGLE_PACK_MAX_G:
+            grams = by_unit["forp"]
+        if grams is not None:
+            self.servings = [serving("st", grams), *self.servings]
+        return self
 
 
 class Totals(BaseModel):

@@ -16,10 +16,12 @@ import sys
 import httpx
 
 from api.auth import CurrentUser, get_current_user
-from api.db import close_pool, init_pool
+from api.db import close_pool, init_pool, service_tx
 from api.main import app
 
 DAY = "2000-01-01"
+# Made-up barcode for the hand-entered product check (not a real product).
+CUSTOM_CODE = "0000000000031"
 
 
 class Fail(Exception):
@@ -39,6 +41,8 @@ async def run(user_id: str, with_ai: bool) -> None:
     await init_pool()
     created: list[str] = []
     fav_key: str | None = None
+    weighed_in = False
+    custom_ids: list[str] = []
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://smoke", timeout=120) as c:
         try:
@@ -50,6 +54,10 @@ async def run(user_id: str, with_ai: bool) -> None:
 
             r = await c.get("/tracking/foods/search", params={"q": "ägg kokt"})
             check(r.status_code == 200 and len(r.json()) > 0, "multi-word search 'ägg kokt' finds foods")
+
+            units = {s["unit"]: s["grams"] for s in top["food"]["servings"]}
+            check("st" in units and units["st"] == units.get("skiva", units["st"]),
+                  f"knäckebröd can be counted in st ({units.get('st')} g, same as a skiva)")
 
             body = {"eaten_on": DAY, "slot": "breakfast", "source": "search",
                     "foods": [{"food": top["food"], "amount": 2, "unit": top["unit"]}]}
@@ -95,6 +103,56 @@ async def run(user_id: str, with_ai: bool) -> None:
             r = await c.get("/tracking/barcode/0000000000000")
             check(r.status_code == 404, "unknown barcode -> 404")
 
+            r = await c.post("/tracking/foods/custom", json={
+                "barcode": CUSTOM_CODE, "name": "Smoke pizza", "brand": "Smoke",
+                "kcal": 232, "protein_g": 9.5, "carbs_g": 26, "fat_g": 10, "package_g": 560,
+            })
+            custom_ids.append(CUSTOM_CODE)
+            check(r.status_code == 201 and r.json()["food"]["key"] == f"custom:{CUSTOM_CODE}",
+                  "hand-entered product saved under its barcode")
+            r = await c.get(f"/tracking/barcode/{CUSTOM_CODE}")
+            hit = r.json()
+            check(r.status_code == 200 and hit["food"]["name"] == "Smoke pizza",
+                  "scanning that barcode now finds the hand-entered product")
+            r = await c.post("/tracking/entries", json={
+                "eaten_on": DAY, "slot": "dinner", "source": "barcode",
+                "foods": [{"food": hit["food"], "amount": 1, "unit": "forp"}]})
+            created.append(r.json()[0]["id"])
+            check(r.status_code == 201 and abs(r.json()[0]["totals"]["kcal"] - 1299.2) < 0.2,
+                  f"1 förpackning of it = {r.json()[0]['totals']['kcal']} kcal (560 g × 232)")
+            r = await c.get("/tracking/foods/search", params={"q": "smoke pizza"})
+            check(any(h["food"]["key"] == f"custom:{CUSTOM_CODE}" for h in r.json()),
+                  "the hand-entered product shows up in search")
+            r = await c.post("/tracking/foods/custom", json={"name": "Smoke bar", "kcal": 480, "package_g": 45})
+            custom_ids.append(r.json()["food"]["key"].split(":", 1)[1])
+            check(r.status_code == 201 and r.json()["unit"] == "forp",
+                  "a product without barcode is saved too; a 45 g bar suggests the whole pack")
+
+            saved = (await c.get("/tracking/profile")).json()
+            if saved["targets"]:
+                fields = ("sex", "birth_year", "height_cm", "activity", "goal_weight_kg",
+                          "weekly_loss_kg", "kcal_target_override")
+                base = {k: saved[k] for k in fields}
+                w = saved["current_weight_kg"]
+                p1 = (await c.post("/tracking/profile/preview", json={**base, "current_weight_kg": w})).json()
+                check(p1["targets"]["kcal"] == saved["targets"]["kcal"],
+                      f"preview with saved values = saved target ({p1['targets']['kcal']} kcal)")
+                p2 = (await c.post("/tracking/profile/preview", json={**base, "current_weight_kg": w - 10})).json()
+                p3 = (await c.post("/tracking/profile/preview",
+                                   json={**base, "current_weight_kg": w, "activity": "very_active"})).json()
+                check(p2["targets"]["kcal"] != p1["targets"]["kcal"] and p3["targets"]["kcal"] != p1["targets"]["kcal"],
+                      f"preview follows weight ({p2['targets']['kcal']}) and activity ({p3['targets']['kcal']})")
+                check((await c.get("/tracking/profile")).json() == saved, "preview saves nothing")
+
+                await c.put("/tracking/weight", json={"logged_on": DAY, "weight_kg": 120})
+                weighed_in = True
+                k1 = (await c.get("/tracking/day", params={"date": DAY})).json()["targets"]["kcal"]
+                await c.put("/tracking/weight", json={"logged_on": DAY, "weight_kg": 110})
+                k2 = (await c.get("/tracking/day", params={"date": DAY})).json()["targets"]["kcal"]
+                check(k1 != k2, f"a new weigh-in changes that day's target ({k1} -> {k2} kcal)")
+            else:
+                print("  skip  target checks: no complete goal profile for this user")
+
             if with_ai:
                 r = await c.post("/tracking/parse", data={"text": "två kokta ägg och en skiva knäckebröd med smör",
                                                           "slot": "breakfast", "locale": "sv"})
@@ -103,10 +161,18 @@ async def run(user_id: str, with_ai: bool) -> None:
                 print("        " + "; ".join(f"{i['amount']} {i['unit']} {i['food']['name']}" for i in items))
                 check(any(i["unit"] != "g" for i in items), "AI uses household units")
         finally:
+            if weighed_in:
+                await c.delete(f"/tracking/weight/{DAY}")
             for eid in created:
                 await c.delete(f"/tracking/entries/{eid}")
             if fav_key:
                 await c.delete("/tracking/favorites", params={"key": fav_key})
+            if custom_ids:
+                async with service_tx() as conn:
+                    await conn.execute(
+                        "DELETE FROM hearth.foods WHERE source = 'custom' AND source_id = ANY($1::text[])",
+                        custom_ids,
+                    )
             await close_pool()
     print("PASS")
 

@@ -3,8 +3,9 @@
 BMR is Mifflin-St Jeor; TDEE = BMR × activity factor; the target subtracts the
 deficit implied by the chosen weekly loss (≈7700 kcal per kg of body fat),
 floored so an aggressive goal can't produce a crash diet. Protein is set per kg
-of body weight (protects muscle in a deficit), fat at a fixed share of energy,
-carbs take the remainder.
+of body weight (protects muscle in a deficit) — of the goal weight when that is
+lower, since per-kg protein on a high current weight gives unrealistic targets
+(272 g/day at 170 kg). Fat is a fixed share of energy, carbs take the remainder.
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ def compute_targets(
     activity: Activity,
     weekly_loss_kg: float,
     kcal_override: int | None = None,
+    goal_weight_kg: float | None = None,
 ) -> Targets:
     bmr = bmr_mifflin(sex, weight_kg, height_cm, age)
     tdee = bmr * ACTIVITY_FACTOR[activity]
@@ -65,7 +67,8 @@ def compute_targets(
         kcal = max(raw, KCAL_FLOOR[sex])
         floored = raw < KCAL_FLOOR[sex]
 
-    protein_g = PROTEIN_G_PER_KG * weight_kg
+    protein_basis = min(weight_kg, goal_weight_kg) if goal_weight_kg else weight_kg
+    protein_g = PROTEIN_G_PER_KG * protein_basis
     fat_g = kcal * FAT_SHARE / 9
     carbs_g = max(0.0, (kcal - protein_g * 4 - fat_g * 9) / 4)
     return Targets(

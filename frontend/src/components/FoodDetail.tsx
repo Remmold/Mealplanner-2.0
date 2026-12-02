@@ -8,9 +8,10 @@ import { Button, IconButton, Pill, Select } from "./ui";
 
 export const SLOTS: MealSlot[] = ["breakfast", "lunch", "dinner", "snack"];
 
-export function sourceKey(food: Food): "slv" | "off" | "ai" {
+export function sourceKey(food: Food): "slv" | "off" | "custom" | "ai" {
   if (food.key.startsWith("slv:")) return "slv";
   if (food.key.startsWith("off:")) return "off";
+  if (food.key.startsWith("custom:")) return "custom";
   return "ai";
 }
 

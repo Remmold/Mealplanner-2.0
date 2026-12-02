@@ -9,11 +9,14 @@ miss falls through to the Open Food Facts API and caches the product.
 from __future__ import annotations
 
 import re
+import uuid
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from api.servings import Food, Per100, Serving, normalize_servings, pick_default_unit, serving
+from api.servings import (
+    SINGLE_PACK_MAX_G, Food, Per100, Serving, normalize_servings, pick_default_unit, serving,
+)
 
 OFF_URL = "https://world.openfoodfacts.org/api/v2/product/{code}.json"
 OFF_FIELDS = (
@@ -193,6 +196,30 @@ def _num(v) -> float | None:
     return f if f >= 0 else None
 
 
+def packaged_servings(
+    serving_g: float | None, package_g: float | None, liquid: bool
+) -> tuple[list[Serving], str]:
+    """Servings + default unit for a packaged product (scanned or typed in from
+    the label): the label's portion if it has one, else the whole pack when it
+    is a single serving (a bar, a 33 cl can), else a glass for drinks, else g."""
+    raw: list[tuple[str, float]] = []
+    if serving_g:
+        raw.append(("portion", serving_g))
+    if package_g:
+        raw.append(("forp", package_g))
+    servings = normalize_servings(raw, liquid=liquid)
+    units = {s.unit for s in servings}
+    if "portion" in units:
+        default = "portion"
+    elif "forp" in units and package_g is not None and package_g <= SINGLE_PACK_MAX_G:
+        default = "forp"
+    elif liquid and "glas" in units:
+        default = "glas"
+    else:
+        default = "g"
+    return servings, default
+
+
 def normalize_off(code: str, p: dict) -> dict | None:
     """An OFF product -> a hearth.foods row, or None when it can't be counted
     (no name, or no usable energy value)."""
@@ -212,23 +239,9 @@ def normalize_off(code: str, p: dict) -> dict | None:
     qty_unit = str(p.get("product_quantity_unit") or "").lower()
     quantity = str(p.get("quantity") or "").lower()
     liquid = qty_unit == "ml" or bool(re.search(r"\d\s*(ml|cl|dl|l)\b", quantity))
-    raw: list[tuple[str, float]] = []
-    sq = _num(p.get("serving_quantity"))
-    pq = _num(p.get("product_quantity"))
-    if sq:
-        raw.append(("portion", sq))
-    if pq:
-        raw.append(("forp", pq))
-    servings = normalize_servings(raw, liquid=liquid)
-    units = {s.unit for s in servings}
-    if "portion" in units:
-        default = "portion"
-    elif liquid and "glas" in units:
-        default = "glas"
-    elif "forp" in units and pq is not None and pq <= 250:
-        default = "forp"
-    else:
-        default = "g"
+    servings, default = packaged_servings(
+        _num(p.get("serving_quantity")), _num(p.get("product_quantity")), liquid
+    )
 
     brand = str(p.get("brands") or "").split(",")[0].strip() or None
     en = p.get("product_name_en")
@@ -259,19 +272,24 @@ async def fetch_off(code: str) -> dict | None:
     return normalize_off(code, body["product"])
 
 
-async def cached_off(conn, code: str):
+async def cached_barcode(conn, code: str):
+    """A product typed in by hand wins over the Open Food Facts cache: it only
+    exists because Open Food Facts didn't have (a usable) one."""
     return await conn.fetchrow(
-        f"SELECT {_FOOD_COLS} FROM hearth.foods WHERE source = 'off' AND source_id = $1", code
+        f"SELECT {_FOOD_COLS} FROM hearth.foods "
+        "WHERE source IN ('custom', 'off') AND source_id = $1 "
+        "ORDER BY source = 'custom' DESC LIMIT 1",
+        code,
     )
 
 
-async def store_off(conn, row: dict):
+async def store_food(conn, source: str, row: dict, created_by: str | None = None):
     return await conn.fetchrow(
         f"""
         INSERT INTO hearth.foods
             (source, source_id, name_sv, name_en, brand, liquid, kcal, protein_g, carbs_g,
-             fat_g, servings, default_unit, updated_at)
-        VALUES ('off', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
+             fat_g, servings, default_unit, created_by, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, now())
         ON CONFLICT (source, source_id) DO UPDATE SET
             name_sv = EXCLUDED.name_sv, name_en = EXCLUDED.name_en, brand = EXCLUDED.brand,
             liquid = EXCLUDED.liquid, kcal = EXCLUDED.kcal, protein_g = EXCLUDED.protein_g,
@@ -279,10 +297,42 @@ async def store_off(conn, row: dict):
             default_unit = EXCLUDED.default_unit, updated_at = now()
         RETURNING {_FOOD_COLS}
         """,
-        row["source_id"], row["name_sv"], row["name_en"], row["brand"], row["liquid"],
+        source, row["source_id"], row["name_sv"], row["name_en"], row["brand"], row["liquid"],
         row["kcal"], row["protein_g"], row["carbs_g"], row["fat_g"], row["servings"],
-        row["default_unit"],
+        row["default_unit"], created_by,
     )
+
+
+class CustomFoodIn(BaseModel):
+    """A product typed in from its label; values are per 100 g (or ml)."""
+
+    barcode: str | None = None
+    name: str = Field(min_length=1, max_length=120)
+    brand: str | None = Field(None, max_length=80)
+    kcal: float = Field(ge=0, le=950)
+    protein_g: float = Field(0, ge=0, le=100)
+    carbs_g: float = Field(0, ge=0, le=100)
+    fat_g: float = Field(0, ge=0, le=100)
+    package_g: float | None = Field(None, gt=0, le=5000)
+    serving_g: float | None = Field(None, gt=0, le=2000)
+    liquid: bool = False
+
+
+def custom_row(body: CustomFoodIn) -> dict:
+    servings, default = packaged_servings(body.serving_g, body.package_g, body.liquid)
+    return {
+        "source_id": body.barcode or f"u{uuid.uuid4().hex[:12]}",
+        "name_sv": body.name.strip(),
+        "name_en": None,
+        "brand": (body.brand or "").strip() or None,
+        "liquid": body.liquid,
+        "kcal": round(body.kcal, 1),
+        "protein_g": round(body.protein_g, 1),
+        "carbs_g": round(body.carbs_g, 1),
+        "fat_g": round(body.fat_g, 1),
+        "servings": [s.model_dump() for s in servings],
+        "default_unit": default,
+    }
 
 
 async def foods_by_ids(conn, ids: list[int]) -> dict[int, Food]:

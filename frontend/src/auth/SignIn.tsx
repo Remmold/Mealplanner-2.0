@@ -11,15 +11,21 @@ interface Props {
   redirectTo?: string;
 }
 
+// Email sign-in: the email carries both a link and a code. The code matters
+// for the iPhone home-screen app, which keeps its own login apart from Safari
+// while email links always open in Safari.
 export default function SignIn({ redirectTo }: Props) {
   const { t } = useTranslation();
   const [email, setEmail] = useState("");
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [code, setCode] = useState("");
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [legalOpen, setLegalOpen] = useState<"privacy" | "terms" | null>(null);
 
   const target = redirectTo ?? window.location.origin;
+  const digits = code.replace(/\D/g, "");
 
   async function signInWithEmail(e: FormEvent) {
     e.preventDefault();
@@ -39,6 +45,19 @@ export default function SignIn({ redirectTo }: Props) {
     setSent(true);
   }
 
+  async function signInWithCode(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setVerifying(true);
+    const { error: err } = await supabase.auth.verifyOtp({
+      email: email.trim(),
+      token: digits,
+      type: "email",
+    });
+    setVerifying(false);
+    if (err) setError(t("signin.codeInvalid"));
+  }
+
   return (
     <div className="auth-shell">
       <div className="brand auth-brand">
@@ -50,15 +69,42 @@ export default function SignIn({ redirectTo }: Props) {
         {error && <ErrorBanner>{error}</ErrorBanner>}
 
         {sent ? (
-          <div className="text-center">
-            <Mail size={28} className="auth-icon" />
-            <h2 className="mt-3">{t("signin.checkInbox")}</h2>
-            <p className="muted mt-2">
-              <Trans i18nKey="signin.magicLinkSent" values={{ email }}>
-                We sent a magic link to <strong>{email}</strong>. Click it to sign in.
-              </Trans>
-            </p>
-          </div>
+          <>
+            <div className="text-center">
+              <Mail size={28} className="auth-icon" />
+              <h2 className="mt-3">{t("signin.checkInbox")}</h2>
+              <p className="muted mt-2">
+                <Trans i18nKey="signin.magicLinkSent" values={{ email }}>
+                  We sent a sign-in link and a code to <strong>{email}</strong>.
+                </Trans>
+              </p>
+            </div>
+            <form onSubmit={signInWithCode} className="mt-3">
+              <Field>
+                <span>{t("signin.codeLabel")}</span>
+                <Input
+                  numeric
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="123456"
+                />
+              </Field>
+              <Button
+                type="submit"
+                variant="primary"
+                block
+                disabled={verifying || digits.length < 6}
+                className="mt-3"
+              >
+                {verifying ? t("signin.verifying") : t("signin.signInWithCode")}
+              </Button>
+              <Button variant="ghost" block className="mt-2" onClick={() => { setSent(false); setCode(""); }}>
+                {t("signin.useOtherEmail")}
+              </Button>
+            </form>
+          </>
         ) : (
           <>
             <form onSubmit={signInWithEmail}>

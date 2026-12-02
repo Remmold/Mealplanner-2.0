@@ -79,7 +79,7 @@ export default function Today() {
             <div className="today-ring-row">
               <Stat value={Math.round(day.totals.kcal)} label={t("today.eaten")} />
               <CalorieRing eaten={day.totals.kcal} target={targets.kcal} />
-              <Stat value={targets.kcal} label={t("today.goal")} />
+              <Stat value={targets.kcal} label={t("today.goal")} onClick={() => setGoalOpen(true)} aria-label={t("today.editGoal")} />
             </div>
             <MacroBars totals={day.totals} targets={targets} />
             <IconButton className="today-goal-btn" onClick={() => setGoalOpen(true)} aria-label={t("today.editGoal")}>

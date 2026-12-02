@@ -1,15 +1,23 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  saveBodyProfile, saveWeight,
-  type Activity, type BodyProfileOut, type Sex,
+  previewBodyProfile, saveBodyProfile, saveWeight,
+  type Activity, type BodyProfile, type BodyProfileOut, type Sex,
 } from "../api";
-import { Button, ErrorBanner, Field, Input, Modal, Select } from "./ui";
+import { SLOTS } from "./FoodDetail";
+import { Button, Card, ErrorBanner, Field, Input, Modal, Select, Stat } from "./ui";
 
 const ACTIVITIES: Activity[] = ["sedentary", "light", "moderate", "active", "very_active"];
+const PACES = ["0.25", "0.5", "0.75", "1"];
 
-const num = (s: string): number | null => (s.trim() === "" ? null : Number(s));
+const num = (s: string): number | null => {
+  const n = Number(s.replace(",", "."));
+  return s.trim() === "" || Number.isNaN(n) ? null : n;
+};
 
+// The daily-calorie calculator. Every change re-asks the server what the
+// targets would be (the same calculation Today uses; nothing is saved until
+// "Save"), so the result below the fields is always current.
 export default function GoalForm({
   profile,
   today,
@@ -21,7 +29,7 @@ export default function GoalForm({
   onSaved: (p: BodyProfileOut) => void;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [sex, setSex] = useState<Sex>(profile.sex ?? "male");
   const [birthYear, setBirthYear] = useState(String(profile.birth_year ?? ""));
   const [height, setHeight] = useState(String(profile.height_cm ?? ""));
@@ -30,31 +38,49 @@ export default function GoalForm({
   const [activity, setActivity] = useState<Activity>(profile.activity);
   const [loss, setLoss] = useState(String(profile.weekly_loss_kg));
   const [override, setOverride] = useState(String(profile.kcal_target_override ?? ""));
+  const [preview, setPreview] = useState<BodyProfileOut>(profile);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const draft: BodyProfile = useMemo(() => ({
+    sex,
+    birth_year: num(birthYear),
+    height_cm: num(height),
+    activity,
+    goal_weight_kg: num(goal),
+    weekly_loss_kg: num(loss) ?? 0.5,
+    kcal_target_override: num(override),
+  }), [sex, birthYear, height, activity, goal, loss, override]);
+  const draftWeight = num(weight);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const id = window.setTimeout(() => {
+      previewBodyProfile(draft, draftWeight, ctrl.signal).then(setPreview).catch(() => {});
+    }, 250);
+    return () => { window.clearTimeout(id); ctrl.abort(); };
+  }, [draft, draftWeight]);
 
   async function save() {
     setSaving(true);
     setError(null);
     try {
-      const w = num(weight);
-      if (w !== null && w !== profile.current_weight_kg) await saveWeight(today, w);
-      const out = await saveBodyProfile({
-        sex,
-        birth_year: num(birthYear),
-        height_cm: num(height),
-        activity,
-        goal_weight_kg: num(goal),
-        weekly_loss_kg: num(loss) ?? 0.5,
-        kcal_target_override: num(override),
-      });
-      onSaved(out);
+      if (draftWeight !== null && draftWeight !== profile.current_weight_kg) await saveWeight(today, draftWeight);
+      onSaved(await saveBodyProfile(draft));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
   }
+
+  const lang = i18n.language;
+  const fmt = (n: number) => n.toLocaleString(lang.startsWith("sv") ? "sv-SE" : "en-GB");
+  const tg = preview.targets;
+  const goalDate = preview.weeks_to_goal != null
+    ? new Date(Date.now() + preview.weeks_to_goal * 7 * 86400000)
+      .toLocaleDateString(lang, { month: "long", year: "numeric" })
+    : null;
 
   return (
     <Modal open onClose={onClose} title={t("today.goalTitle")}>
@@ -70,26 +96,26 @@ export default function GoalForm({
         </Field>
         <Field className="field-col">
           {t("today.birthYear")}
-          <Input numeric type="number" value={birthYear} onChange={(e) => setBirthYear(e.target.value)} />
+          <Input numeric inputMode="numeric" value={birthYear} onChange={(e) => setBirthYear(e.target.value)} />
         </Field>
         <Field className="field-col">
           {t("today.heightCm")}
-          <Input numeric type="number" value={height} onChange={(e) => setHeight(e.target.value)} />
+          <Input numeric inputMode="decimal" value={height} onChange={(e) => setHeight(e.target.value)} />
         </Field>
         <Field className="field-col">
           {t("today.currentWeight")}
-          <Input numeric type="number" step="0.1" value={weight} onChange={(e) => setWeight(e.target.value)} />
+          <Input numeric inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value)} />
         </Field>
         <Field className="field-col">
           {t("today.goalWeight")}
-          <Input numeric type="number" step="0.1" value={goal} onChange={(e) => setGoal(e.target.value)} />
+          <Input numeric inputMode="decimal" value={goal} onChange={(e) => setGoal(e.target.value)} />
         </Field>
         <Field className="field-col">
           {t("today.weeklyLoss")}
           <Select
             value={loss}
             onChange={setLoss}
-            options={["0.25", "0.5", "0.75", "1"].map((v) => ({ value: v, label: v }))}
+            options={PACES.map((v) => ({ value: v, label: t("today.perWeek", { kg: Number(v).toLocaleString(lang) }) }))}
           />
         </Field>
         <Field className="field-col goal-wide">
@@ -102,17 +128,41 @@ export default function GoalForm({
         </Field>
         <Field className="field-col goal-wide">
           {t("today.kcalOverride")}
-          <Input numeric type="number" value={override} onChange={(e) => setOverride(e.target.value)} />
+          <Input numeric inputMode="numeric" value={override} onChange={(e) => setOverride(e.target.value)} />
         </Field>
       </div>
 
-      {profile.targets && (
-        <p className="muted mt-3">
-          {t("today.targetSummary", { tdee: profile.targets.tdee, kcal: profile.targets.kcal })}
-          {profile.targets.floored && <><br />{t("today.floored")}</>}
-          {profile.weeks_to_goal !== null && <><br />{t("today.weeksToGoal", { weeks: Math.round(profile.weeks_to_goal) })}</>}
-        </p>
-      )}
+      <Card variant="soft" className="mt-4" aria-live="polite">
+        {tg ? (
+          <div className="col">
+            <div className="row between">
+              <Stat value={fmt(tg.tdee)} label={t("today.maintenance")} />
+              <Stat className="stat-lg" value={fmt(tg.kcal)} label={t("today.dailyTarget")} />
+              <Stat value={`${tg.protein_g} g`} label={t("today.protein")} />
+            </div>
+            <div className="row between">
+              <Stat value={`${tg.carbs_g} g`} label={t("today.carbs")} />
+              <Stat value={`${tg.fat_g} g`} label={t("today.fat")} />
+              <Stat value={fmt(tg.bmr)} label={t("today.bmr")} />
+            </div>
+            {preview.meal_targets && (
+              <p className="muted text-small m-0 text-center">
+                {SLOTS.map((s) => `${t(`today.slot.${s}`)} ${fmt(preview.meal_targets![s])}`).join(" · ")}
+              </p>
+            )}
+            {goalDate && (
+              <p className="m-0 text-center">
+                {t("today.goalReached", { date: goalDate, weeks: Math.round(preview.weeks_to_goal!) })}
+              </p>
+            )}
+            {tg.floored && <p className="muted text-small m-0">{t("today.floored")}</p>}
+            {draft.kcal_target_override != null && <p className="muted text-small m-0">{t("today.overrideActive")}</p>}
+            <p className="muted text-small m-0">{t("today.autoUpdates")}</p>
+          </div>
+        ) : (
+          <p className="muted m-0">{t("today.calcIncomplete")}</p>
+        )}
+      </Card>
 
       <div className="row mt-4">
         <Button variant="ghost" className="ml-auto" onClick={onClose}>{t("common.cancel")}</Button>

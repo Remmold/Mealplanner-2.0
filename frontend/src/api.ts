@@ -1042,6 +1042,7 @@ export interface BodyProfile {
 export interface BodyProfileOut extends BodyProfile {
   current_weight_kg: number | null;
   targets: Targets | null;
+  meal_targets: Record<MealSlot, number> | null;
   weeks_to_goal: number | null;
 }
 export interface WeightPoint { logged_on: string; weight_kg: number }
@@ -1135,12 +1136,41 @@ export async function lookupBarcode(code: string): Promise<FoodHit | null> {
   return json(res);
 }
 
+// A product typed in from its label; nutrition per 100 g (or ml).
+export interface CustomFoodIn {
+  barcode?: string;
+  name: string;
+  brand?: string;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  package_g?: number;
+  serving_g?: number;
+  liquid: boolean;
+}
+
+export async function createCustomFood(body: CustomFoodIn): Promise<FoodHit> {
+  return json(await authFetch("/tracking/foods/custom", { method: "POST", body: JSON.stringify(body) }));
+}
+
 export async function fetchBodyProfile(): Promise<BodyProfileOut> {
   return json(await authFetch("/tracking/profile"));
 }
 
 export async function saveBodyProfile(p: BodyProfile): Promise<BodyProfileOut> {
   return json(await authFetch("/tracking/profile", { method: "PUT", body: JSON.stringify(p) }));
+}
+
+// The targets these values would give — nothing is saved (goal form's live calculator).
+export async function previewBodyProfile(
+  p: BodyProfile, current_weight_kg: number | null, signal?: AbortSignal,
+): Promise<BodyProfileOut> {
+  return json(await authFetch("/tracking/profile/preview", {
+    method: "POST",
+    body: JSON.stringify({ ...p, current_weight_kg }),
+    signal,
+  }));
 }
 
 export async function fetchWeights(days = 90): Promise<WeightPoint[]> {
