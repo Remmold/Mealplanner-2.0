@@ -1,68 +1,37 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Camera, ChevronLeft, ChevronRight, Sparkles, Target, Trash2, X } from "lucide-react";
+import { Target } from "lucide-react";
 import {
-  deleteFoodEntry, fetchBodyProfile, fetchDay, fetchWeights, parseFood, saveFoodEntry, saveWeight,
-  type BodyProfileOut, type DayLog, type FoodDraft, type MealSlot, type WeightPoint,
+  fetchBodyProfile, fetchDay, fetchWeights, saveWeight,
+  type BodyProfileOut, type DayLog, type FoodEntry, type MealSlot, type WeightPoint,
 } from "../api";
-import { Button, Card, Empty, ErrorBanner, IconButton, Input, Modal, Select, Textarea } from "./ui";
-import { CalorieRing, MacroBars, WeightChart } from "./TodayCharts";
-import FoodDraftReview from "./FoodDraftReview";
+import AddFoodSheet from "./AddFoodSheet";
+import EditFoodEntry from "./EditFoodEntry";
+import { SLOTS } from "./FoodDetail";
 import GoalForm from "./GoalForm";
-
-const SLOTS: MealSlot[] = ["breakfast", "lunch", "dinner", "snack"];
-
-// sv-SE formats as YYYY-MM-DD in the user's local timezone.
-const isoLocal = (d: Date) => d.toLocaleDateString("sv-SE");
-
-function shiftDay(iso: string, delta: number): string {
-  const d = new Date(`${iso}T12:00:00`);
-  d.setDate(d.getDate() + delta);
-  return isoLocal(d);
-}
-
-function slotForNow(): MealSlot {
-  const h = new Date().getHours();
-  if (h < 10) return "breakfast";
-  if (h < 14) return "lunch";
-  if (h >= 17 && h < 21) return "dinner";
-  return "snack";
-}
-
-function PhotoPreview({ file }: { file: File }) {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    const u = URL.createObjectURL(file);
-    setUrl(u);
-    return () => URL.revokeObjectURL(u);
-  }, [file]);
-  return url ? <img src={url} alt="" /> : null;
-}
+import MealCard from "./MealCard";
+import { CalorieRing, MacroBars, WeightChart } from "./TodayCharts";
+import WeekStrip, { isoLocal } from "./WeekStrip";
+import { Button, Card, ErrorBanner, IconButton, Input, Stat } from "./ui";
 
 export default function Today() {
   const { t, i18n } = useTranslation();
   const todayIso = isoLocal(new Date());
   const [date, setDate] = useState(todayIso);
   const [day, setDay] = useState<DayLog | null>(null);
+  const [version, setVersion] = useState(0);
   const [profile, setProfile] = useState<BodyProfileOut | null>(null);
   const [weights, setWeights] = useState<WeightPoint[]>([]);
   const [error, setError] = useState<string | null>(null);
-
-  const [text, setText] = useState("");
-  const [photos, setPhotos] = useState<File[]>([]);
-  const [slot, setSlot] = useState<MealSlot>(slotForNow);
-  const [parsing, setParsing] = useState(false);
-  const [draft, setDraft] = useState<FoodDraft | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [addTo, setAddTo] = useState<MealSlot | null>(null);
+  const [editing, setEditing] = useState<FoodEntry | null>(null);
   const [goalOpen, setGoalOpen] = useState(false);
-  const [quickOpen, setQuickOpen] = useState(false);
-  const [quickKcal, setQuickKcal] = useState("");
   const [weightInput, setWeightInput] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const reloadDay = useCallback(async () => {
     try {
       setDay(await fetchDay(date));
+      setVersion((v) => v + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -75,55 +44,8 @@ export default function Today() {
     fetchWeights(90).then(setWeights).catch(() => setWeights([]));
   }, []);
 
-  async function logIt() {
-    setParsing(true);
-    setError(null);
-    try {
-      setDraft(await parseFood(text, photos, slot));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setParsing(false);
-    }
-  }
-
-  async function saveDraft(d: FoodDraft) {
-    setSaving(true);
-    try {
-      await saveFoodEntry({
-        eaten_on: date, slot: d.slot, title: d.title,
-        source: photos.length ? "photo" : "text", items: d.items,
-      });
-      setDraft(null);
-      setText("");
-      setPhotos([]);
-      await reloadDay();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function saveQuick() {
-    const kcal = Number(quickKcal);
-    if (!kcal) return;
-    await saveFoodEntry({
-      eaten_on: date, slot, title: t("today.quickAddTitle"), source: "manual", items: [],
-      manual: { kcal, protein_g: 0, carbs_g: 0, fat_g: 0 },
-    });
-    setQuickOpen(false);
-    setQuickKcal("");
-    await reloadDay();
-  }
-
-  async function removeEntry(id: string) {
-    await deleteFoodEntry(id);
-    await reloadDay();
-  }
-
   async function logWeight() {
-    const w = Number(weightInput);
+    const w = Number(weightInput.replace(",", "."));
     if (!w) return;
     await saveWeight(todayIso, w);
     setWeightInput("");
@@ -141,48 +63,31 @@ export default function Today() {
 
   return (
     <div className="today">
-      <div className="hero today-hero">
-        <div className="row">
-          <IconButton onClick={() => setDate(shiftDay(date, -1))} aria-label={t("today.prevDay")}>
-            <ChevronLeft size={20} />
-          </IconButton>
-          <div className="flex-1 text-center">
-            <h1 className="m-0">{date === todayIso ? t("today.heading") : dateLabel}</h1>
-            {date === todayIso && <p className="muted m-0">{dateLabel}</p>}
-          </div>
-          <IconButton
-            onClick={() => setDate(shiftDay(date, 1))}
-            disabled={date >= todayIso}
-            aria-label={t("today.nextDay")}
-          >
-            <ChevronRight size={20} />
-          </IconButton>
-        </div>
-        {date !== todayIso && (
-          <div className="text-center mt-2">
-            <Button variant="ghost" size="sm" onClick={() => setDate(todayIso)}>{t("today.backToToday")}</Button>
-          </div>
-        )}
+      <div className="today-head">
+        <h1 className="m-0">{date === todayIso ? t("today.heading") : dateLabel}</h1>
+        {date === todayIso
+          ? <p className="muted m-0">{dateLabel}</p>
+          : <Button variant="ghost" size="sm" onClick={() => setDate(todayIso)}>{t("today.backToToday")}</Button>}
       </div>
+      <WeekStrip date={date} today={todayIso} onPick={setDate} version={version} />
 
       <ErrorBanner>{error}</ErrorBanner>
 
       <Card className="today-summary">
         {targets && day ? (
           <>
-            <CalorieRing eaten={day.totals.kcal} target={targets.kcal} />
-            <div className="flex-1">
-              <p className="muted mb-3">
-                {t("today.eatenOfTarget", { eaten: Math.round(day.totals.kcal), target: targets.kcal })}
-              </p>
-              <MacroBars totals={day.totals} targets={targets} />
+            <div className="today-ring-row">
+              <Stat value={Math.round(day.totals.kcal)} label={t("today.eaten")} />
+              <CalorieRing eaten={day.totals.kcal} target={targets.kcal} />
+              <Stat value={targets.kcal} label={t("today.goal")} />
             </div>
+            <MacroBars totals={day.totals} targets={targets} />
             <IconButton className="today-goal-btn" onClick={() => setGoalOpen(true)} aria-label={t("today.editGoal")}>
               <Target size={18} />
             </IconButton>
           </>
         ) : (
-          <div className="flex-1">
+          <div>
             <h3 className="m-0">{t("today.noTargetTitle")}</h3>
             <p className="muted">{t("today.noTargetBody")}</p>
             <Button variant="primary" onClick={() => setGoalOpen(true)} disabled={!profile}>
@@ -192,101 +97,18 @@ export default function Today() {
         )}
       </Card>
 
-      <Card className="mt-4">
-        <Textarea
-          rows={2}
-          value={text}
-          placeholder={t("today.logPlaceholder")}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && (text.trim() || photos.length)) {
-              e.preventDefault();
-              void logIt();
-            }
-          }}
-        />
-        {photos.length > 0 && (
-          <div className="row-2 mt-2">
-            {photos.map((p, i) => (
-              <span key={i} className="photo-thumb">
-                <PhotoPreview file={p} />
-                <IconButton
-                  className="icon-btn-sm photo-thumb-x"
-                  onClick={() => setPhotos((xs) => xs.filter((_, j) => j !== i))}
-                  aria-label={t("today.removePhoto")}
-                >
-                  <X size={12} />
-                </IconButton>
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="row mt-3 wrap">
-          <Select
-            value={slot}
-            onChange={(v) => setSlot(v as MealSlot)}
-            options={SLOTS.map((s) => ({ value: s, label: t(`today.slot.${s}`) }))}
+      <div className="col mt-4">
+        {SLOTS.map((s) => (
+          <MealCard
+            key={s}
+            slot={s}
+            entries={day?.entries.filter((e) => e.slot === s) ?? []}
+            budget={day?.meal_targets?.[s] ?? null}
+            onAdd={() => setAddTo(s)}
+            onOpen={setEditing}
           />
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            multiple
-            hidden
-            onChange={(e) => {
-              const fs = Array.from(e.target.files ?? []);
-              setPhotos((xs) => [...xs, ...fs].slice(0, 3));
-              e.target.value = "";
-            }}
-          />
-          <Button variant="ghost" onClick={() => fileRef.current?.click()}>
-            <Camera size={16} /><span className="ml-1">{t("today.addPhoto")}</span>
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setQuickOpen(true)}>{t("today.quickAdd")}</Button>
-          <Button
-            variant="primary"
-            className="ml-auto"
-            disabled={parsing || (!text.trim() && photos.length === 0)}
-            onClick={logIt}
-          >
-            <Sparkles size={16} />
-            <span className="ml-1">{parsing ? t("today.thinking") : t("today.logIt")}</span>
-          </Button>
-        </div>
-      </Card>
-
-      {SLOTS.map((s) => {
-        const entries = day?.entries.filter((e) => e.slot === s) ?? [];
-        if (!entries.length) return null;
-        const kcal = entries.reduce((a, e) => a + e.totals.kcal, 0);
-        return (
-          <section key={s} className="mt-4">
-            <div className="row slot-head">
-              <h3 className="m-0">{t(`today.slot.${s}`)}</h3>
-              <span className="muted ml-auto">{Math.round(kcal)} kcal</span>
-            </div>
-            <Card className="food-entries">
-              {entries.map((e) => (
-                <div key={e.id} className="food-entry">
-                  <div className="flex-1">
-                    <div className="food-entry-title">{e.title}</div>
-                    {e.items.length > 0 && (
-                      <div className="muted food-entry-items">
-                        {e.items.map((i) => `${i.name} ${Math.round(i.grams)} g`).join(" · ")}
-                      </div>
-                    )}
-                  </div>
-                  <span className="food-entry-kcal">{Math.round(e.totals.kcal)} kcal</span>
-                  <IconButton onClick={() => removeEntry(e.id)} aria-label={t("today.deleteEntry")}>
-                    <Trash2 size={16} />
-                  </IconButton>
-                </div>
-              ))}
-            </Card>
-          </section>
-        );
-      })}
-      {day && day.entries.length === 0 && <Empty className="mt-4">{t("today.nothingLogged")}</Empty>}
+        ))}
+      </div>
 
       <Card className="mt-5">
         <div className="row">
@@ -307,9 +129,7 @@ export default function Today() {
         <div className="row mt-3">
           <Input
             numeric
-            type="number"
-            step="0.1"
-           
+            inputMode="decimal"
             value={weightInput}
             onChange={(e) => setWeightInput(e.target.value)}
             aria-label={t("today.weightKg")}
@@ -319,8 +139,17 @@ export default function Today() {
         </div>
       </Card>
 
-      {draft && (
-        <FoodDraftReview draft={draft} saving={saving} onSave={saveDraft} onClose={() => setDraft(null)} />
+      {addTo && (
+        <AddFoodSheet
+          date={date}
+          slot={addTo}
+          onClose={() => setAddTo(null)}
+          onLogged={() => void reloadDay()}
+        />
+      )}
+
+      {editing && (
+        <EditFoodEntry entry={editing} onClose={() => setEditing(null)} onChanged={() => void reloadDay()} />
       )}
 
       {goalOpen && profile && (
@@ -336,21 +165,6 @@ export default function Today() {
           }}
         />
       )}
-
-      <Modal open={quickOpen} onClose={() => setQuickOpen(false)} title={t("today.quickAddTitle")}>
-        <div className="row">
-          <Input
-            numeric
-            type="number"
-            className="flex-1"
-            value={quickKcal}
-            onChange={(e) => setQuickKcal(e.target.value)}
-            aria-label={t("today.kcal")}
-          />
-          <span className="muted">{t("today.kcal")}</span>
-          <Button variant="primary" onClick={saveQuick} disabled={!quickKcal}>{t("common.save")}</Button>
-        </div>
-      </Modal>
     </div>
   );
 }

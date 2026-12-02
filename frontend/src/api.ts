@@ -992,14 +992,23 @@ export type Sex = "male" | "female";
 export type Activity = "sedentary" | "light" | "moderate" | "active" | "very_active";
 
 export interface Per100 { kcal: number; protein_g: number; carbs_g: number; fat_g: number }
-export interface FoodItem {
+export interface Serving { unit: string; label_sv: string; label_en: string; grams: number }
+// Snapshot of a food as logged; key = "slv:<n>" | "off:<barcode>" | "est:<name>".
+export interface Food {
+  key: string;
   name: string;
-  grams: number;
-  fdc_id: number | null;
+  name_en: string | null;
+  official_name: string | null;
+  brand: string | null;
   per100: Per100;
+  servings: Serving[];
+  default_unit: string;
   estimated: boolean;
 }
-export interface FoodDraft { title: string; slot: MealSlot; items: FoodItem[] }
+// A food plus the portion to suggest (last used, favourite, or 1 × default unit).
+export interface FoodHit { food: Food; amount: number; unit: string; recent: boolean; favorite: boolean }
+export interface DraftItem { food: Food; amount: number; unit: string }
+export interface FoodDraft { title: string; slot: MealSlot; items: DraftItem[] }
 export interface Totals { kcal: number; protein_g: number; carbs_g: number; fat_g: number }
 export interface Targets extends Totals { bmr: number; tdee: number; floored: boolean }
 export interface FoodEntry {
@@ -1008,10 +1017,19 @@ export interface FoodEntry {
   slot: MealSlot;
   title: string;
   source: string;
-  items: FoodItem[];
+  food: Food | null;
+  amount: number | null;
+  unit: string | null;
+  grams: number | null;
   totals: Totals;
 }
-export interface DayLog { date: string; targets: Targets | null; totals: Totals; entries: FoodEntry[] }
+export interface DayLog {
+  date: string;
+  targets: Targets | null;
+  meal_targets: Record<MealSlot, number> | null;
+  totals: Totals;
+  entries: FoodEntry[];
+}
 export interface BodyProfile {
   sex: Sex | null;
   birth_year: number | null;
@@ -1037,20 +1055,12 @@ async function json<T>(res: Response): Promise<T> {
   return res.json();
 }
 
-export function itemTotals(items: FoodItem[]): Totals {
-  const t: Totals = { kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0 };
-  for (const it of items) {
-    const f = it.grams / 100;
-    t.kcal += it.per100.kcal * f;
-    t.protein_g += it.per100.protein_g * f;
-    t.carbs_g += it.per100.carbs_g * f;
-    t.fat_g += it.per100.fat_g * f;
-  }
-  return t;
-}
-
 export async function fetchDay(date: string): Promise<DayLog> {
   return json(await authFetch(`/tracking/day?date=${date}`));
+}
+
+export async function fetchDayKcal(start: string, end: string): Promise<Record<string, number>> {
+  return json(await authFetch(`/tracking/days?start=${start}&end=${end}`));
 }
 
 export async function parseFood(text: string, files: File[], slot: MealSlot): Promise<FoodDraft> {
@@ -1068,20 +1078,61 @@ export async function parseFood(text: string, files: File[], slot: MealSlot): Pr
   }));
 }
 
-export async function saveFoodEntry(body: {
+export type EntrySource = "text" | "photo" | "manual" | "search" | "barcode";
+
+export async function logFoods(body: {
   eaten_on: string;
   slot: MealSlot;
-  title: string;
-  source: "text" | "photo" | "manual";
-  items: FoodItem[];
+  source: EntrySource;
+  foods?: DraftItem[];
   manual?: Totals;
-}): Promise<FoodEntry> {
+  title?: string;
+}): Promise<FoodEntry[]> {
   return json(await authFetch("/tracking/entries", { method: "POST", body: JSON.stringify(body) }));
+}
+
+export async function updateFoodEntry(
+  id: string,
+  patch: { amount?: number; unit?: string; slot?: MealSlot },
+): Promise<FoodEntry> {
+  return json(await authFetch(`/tracking/entries/${id}`, { method: "PATCH", body: JSON.stringify(patch) }));
 }
 
 export async function deleteFoodEntry(id: string): Promise<void> {
   const res = await authFetch(`/tracking/entries/${id}`, { method: "DELETE" });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+}
+
+export async function searchFoods(q: string, signal?: AbortSignal): Promise<FoodHit[]> {
+  const qs = new URLSearchParams({ q, locale: activeLocale() }).toString();
+  return json(await authFetch(`/tracking/foods/search?${qs}`, { signal }));
+}
+
+export async function fetchRecentFoods(): Promise<FoodHit[]> {
+  return json(await authFetch("/tracking/foods/recent"));
+}
+
+export async function fetchFavorites(): Promise<FoodHit[]> {
+  return json(await authFetch("/tracking/favorites"));
+}
+
+export async function saveFavorite(food: Food, amount: number, unit: string): Promise<FoodHit> {
+  return json(await authFetch("/tracking/favorites", {
+    method: "PUT",
+    body: JSON.stringify({ food, amount, unit }),
+  }));
+}
+
+export async function deleteFavorite(key: string): Promise<void> {
+  const res = await authFetch(`/tracking/favorites?key=${encodeURIComponent(key)}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+}
+
+// null = the product isn't in Open Food Facts (or has no energy value).
+export async function lookupBarcode(code: string): Promise<FoodHit | null> {
+  const res = await authFetch(`/tracking/barcode/${encodeURIComponent(code)}`);
+  if (res.status === 404) return null;
+  return json(res);
 }
 
 export async function fetchBodyProfile(): Promise<BodyProfileOut> {

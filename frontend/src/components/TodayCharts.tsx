@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { Targets, Totals, WeightPoint } from "../api";
+import { Stat } from "./ui";
 
 // One hue throughout: each bar/ring is its own labelled element, so identity is
 // carried by text, never by color. Terracotta only marks "over target", always
@@ -57,6 +58,24 @@ export function MacroBars({ totals, targets }: { totals: Totals; targets: Target
             />
           </div>
         </div>
+      ))}
+    </div>
+  );
+}
+
+// kcal for a portion plus its three macros, e.g. in the food detail.
+export function MacroSummary({ totals }: { totals: Totals }) {
+  const { t } = useTranslation();
+  const cells = [
+    { key: "kcal", value: Math.round(totals.kcal), label: t("today.kcal") },
+    { key: "protein", value: `${Math.round(totals.protein_g)} g`, label: t("today.protein") },
+    { key: "carbs", value: `${Math.round(totals.carbs_g)} g`, label: t("today.carbs") },
+    { key: "fat", value: `${Math.round(totals.fat_g)} g`, label: t("today.fat") },
+  ];
+  return (
+    <div className="macro-summary">
+      {cells.map((c) => (
+        <Stat key={c.key} value={c.value} label={c.label} />
       ))}
     </div>
   );

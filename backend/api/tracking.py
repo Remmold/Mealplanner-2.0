@@ -3,23 +3,29 @@
 Everything here is per user (RLS: user_id = auth.uid()); only the AI credit
 check is household-scoped, because the credit ledger is.
 
-Logging is propose -> accept: POST /tracking/parse returns an unsaved draft the
-user can correct, POST /tracking/entries saves it. Entry totals are always
-recomputed server-side from items × grams.
+A food_log row is ONE food: a snapshot of the food (name, per-100 g values,
+servings) plus amount + unit. Grams and totals are always recomputed
+server-side from the snapshot. AI logging is propose -> accept: POST
+/tracking/parse returns an unsaved draft the user can correct, POST
+/tracking/entries saves it as one row per food.
 """
 
 from __future__ import annotations
 
-import json
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from api.auth import CurrentUser, get_current_user
-from api.db import get_current_household_id, user_tx
-from api.food_parse import DraftItem, FoodDraft, Slot, parse_food
-from api.nutrition_targets import Activity, Sex, compute_targets, weeks_to_goal
+from api.db import get_current_household_id, service_tx, user_tx
+from api.food_catalog import (
+    FoodHit, cached_off, favorite_hits, fetch_off, food_from_row, merge_hits, recent_hits,
+    search_catalogue, store_off, valid_barcode,
+)
+from api.food_parse import FoodDraft, Slot, parse_food
+from api.nutrition_targets import Activity, Sex, compute_targets, meal_targets, weeks_to_goal
+from api.servings import Food, Totals, grams_for, sum_totals, totals_for
 
 router = APIRouter(prefix="/tracking", tags=["tracking"])
 
@@ -65,21 +71,26 @@ class WeightOut(BaseModel):
     weight_kg: float
 
 
-class Totals(BaseModel):
-    kcal: float = 0
-    protein_g: float = 0
-    carbs_g: float = 0
-    fat_g: float = 0
+class LoggedFoodIn(BaseModel):
+    food: Food
+    amount: float = Field(gt=0, le=10000)
+    unit: str
 
 
 class EntryIn(BaseModel):
     eaten_on: date
     slot: Slot
-    title: str = Field(min_length=1, max_length=200)
-    source: str = Field("text", pattern="^(text|photo|manual|recipe)$")
-    items: list[DraftItem] = []
-    # Manual quick-add: no items, totals typed directly.
+    source: str = Field("search", pattern="^(text|photo|manual|recipe|search|barcode)$")
+    foods: list[LoggedFoodIn] = []
+    # Quick add: no food, kcal (and optionally macros) typed directly.
     manual: Totals | None = None
+    title: str | None = Field(None, max_length=200)
+
+
+class EntryPatch(BaseModel):
+    amount: float | None = Field(None, gt=0, le=10000)
+    unit: str | None = None
+    slot: Slot | None = None
 
 
 class EntryOut(BaseModel):
@@ -88,15 +99,25 @@ class EntryOut(BaseModel):
     slot: Slot
     title: str
     source: str
-    items: list[DraftItem]
+    food: Food | None
+    amount: float | None
+    unit: str | None
+    grams: float | None
     totals: Totals
 
 
 class DayOut(BaseModel):
     date: str
     targets: TargetsOut | None
+    meal_targets: dict[str, int] | None
     totals: Totals
     entries: list[EntryOut]
+
+
+class FavoriteIn(BaseModel):
+    food: Food
+    amount: float = Field(gt=0, le=10000)
+    unit: str
 
 
 # ----------------------------------------------------------------------------
@@ -104,15 +125,12 @@ class DayOut(BaseModel):
 # ----------------------------------------------------------------------------
 
 
-def _totals_for(items: list[DraftItem]) -> Totals:
-    t = Totals()
-    for it in items:
-        f = it.grams / 100
-        t.kcal += it.per100.kcal * f
-        t.protein_g += it.per100.protein_g * f
-        t.carbs_g += it.per100.carbs_g * f
-        t.fat_g += it.per100.fat_g * f
-    return Totals(**{k: round(v, 1) for k, v in t.model_dump().items()})
+def _portion(food: Food, amount: float, unit: str) -> tuple[float, Totals]:
+    try:
+        grams = grams_for(food, amount, unit)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return grams, totals_for(food, grams)
 
 
 async def _latest_weight(conn, on_or_before: date) -> float | None:
@@ -156,16 +174,17 @@ async def _load_profile(conn, on: date) -> BodyProfileOut:
 
 
 def _entry_out(r) -> EntryOut:
-    items = r["items"]
-    if isinstance(items, str):
-        items = json.loads(items)
+    # Rows from the first release (food IS NULL) show as title + stored totals.
     return EntryOut(
         id=r["id"],
         eaten_on=r["eaten_on"].isoformat(),
         slot=r["slot"],
         title=r["title"],
         source=r["source"],
-        items=[DraftItem(**i) for i in items],
+        food=Food(**r["food"]) if r["food"] else None,
+        amount=float(r["amount"]) if r["amount"] is not None else None,
+        unit=r["unit"],
+        grams=float(r["grams"]) if r["grams"] is not None else None,
         totals=Totals(
             kcal=float(r["kcal"]), protein_g=float(r["protein_g"]),
             carbs_g=float(r["carbs_g"]), fat_g=float(r["fat_g"]),
@@ -174,7 +193,8 @@ def _entry_out(r) -> EntryOut:
 
 
 _ENTRY_COLS = (
-    "id::text AS id, eaten_on, slot, title, source, items, kcal, protein_g, carbs_g, fat_g"
+    "id::text AS id, eaten_on, slot, title, source, food, amount, unit, grams, "
+    "kcal, protein_g, carbs_g, fat_g"
 )
 
 
@@ -262,13 +282,30 @@ async def get_day(
             day,
         )
     entries = [_entry_out(r) for r in rows]
-    totals = Totals(
-        kcal=round(sum(e.totals.kcal for e in entries), 1),
-        protein_g=round(sum(e.totals.protein_g for e in entries), 1),
-        carbs_g=round(sum(e.totals.carbs_g for e in entries), 1),
-        fat_g=round(sum(e.totals.fat_g for e in entries), 1),
+    return DayOut(
+        date=day.isoformat(),
+        targets=prof.targets,
+        meal_targets=meal_targets(prof.targets.kcal) if prof.targets else None,
+        totals=sum_totals([e.totals for e in entries]),
+        entries=entries,
     )
-    return DayOut(date=day.isoformat(), targets=prof.targets, totals=totals, entries=entries)
+
+
+@router.get("/days", response_model=dict[str, float])
+async def get_days(
+    start: date = Query(...), end: date = Query(...),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """kcal per day in [start, end] — feeds the week strip."""
+    if (end - start).days > 62:
+        raise HTTPException(400, "Range too long")
+    async with user_tx(user) as conn:
+        rows = await conn.fetch(
+            "SELECT eaten_on, sum(kcal) AS kcal FROM hearth.food_log "
+            "WHERE eaten_on BETWEEN $1 AND $2 GROUP BY eaten_on",
+            start, end,
+        )
+    return {r["eaten_on"].isoformat(): round(float(r["kcal"]), 1) for r in rows}
 
 
 @router.post("/parse", response_model=FoodDraft)
@@ -300,27 +337,68 @@ async def parse_endpoint(
     return draft
 
 
-@router.post("/entries", response_model=EntryOut, status_code=201)
-async def create_entry(body: EntryIn, user: CurrentUser = Depends(get_current_user)):
-    if body.items:
-        totals = _totals_for(body.items)
-    elif body.manual is not None:
-        totals = body.manual
-    else:
-        raise HTTPException(400, "An entry needs items or manual totals.")
+@router.post("/entries", response_model=list[EntryOut], status_code=201)
+async def create_entries(body: EntryIn, user: CurrentUser = Depends(get_current_user)):
+    """One row per food; a quick add (manual) is a single food-less row."""
+    rows_in: list[tuple] = []
+    for f in body.foods:
+        grams, t = _portion(f.food, f.amount, f.unit)
+        rows_in.append((f.food.name, f.food.model_dump(), f.amount, f.unit, grams, t))
+    if body.manual is not None and not body.foods:
+        rows_in.append(((body.title or "Snabbregistrering").strip(), None, None, None, None,
+                        body.manual))
+    if not rows_in:
+        raise HTTPException(400, "An entry needs foods or manual totals.")
+
+    out: list[EntryOut] = []
+    async with user_tx(user) as conn:
+        for title, food, amount, unit, grams, t in rows_in:
+            row = await conn.fetchrow(
+                f"""
+                INSERT INTO hearth.food_log
+                    (user_id, eaten_on, slot, title, food, amount, unit, grams,
+                     kcal, protein_g, carbs_g, fat_g, source)
+                VALUES (auth.uid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                RETURNING {_ENTRY_COLS}
+                """,
+                body.eaten_on, body.slot, title, food, amount, unit, grams,
+                t.kcal, t.protein_g, t.carbs_g, t.fat_g, body.source,
+            )
+            out.append(_entry_out(row))
+    return out
+
+
+@router.patch("/entries/{entry_id}", response_model=EntryOut)
+async def update_entry(
+    entry_id: str, body: EntryPatch, user: CurrentUser = Depends(get_current_user)
+):
     async with user_tx(user) as conn:
         row = await conn.fetchrow(
+            f"SELECT {_ENTRY_COLS} FROM hearth.food_log WHERE id = $1::uuid", entry_id
+        )
+        if row is None:
+            raise HTTPException(404, "Entry not found")
+        cur = _entry_out(row)
+        slot = body.slot or cur.slot
+        if cur.food is None or (body.amount is None and body.unit is None):
+            updated = await conn.fetchrow(
+                f"UPDATE hearth.food_log SET slot = $2 WHERE id = $1::uuid RETURNING {_ENTRY_COLS}",
+                entry_id, slot,
+            )
+            return _entry_out(updated)
+        amount = body.amount if body.amount is not None else cur.amount or 0
+        unit = body.unit or cur.unit or "g"
+        grams, t = _portion(cur.food, amount, unit)
+        updated = await conn.fetchrow(
             f"""
-            INSERT INTO hearth.food_log
-                (user_id, eaten_on, slot, title, items, kcal, protein_g, carbs_g, fat_g, source)
-            VALUES (auth.uid(), $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)
+            UPDATE hearth.food_log SET slot = $2, amount = $3, unit = $4, grams = $5,
+                kcal = $6, protein_g = $7, carbs_g = $8, fat_g = $9
+            WHERE id = $1::uuid
             RETURNING {_ENTRY_COLS}
             """,
-            body.eaten_on, body.slot, body.title.strip(),
-            json.dumps([i.model_dump() for i in body.items]),
-            totals.kcal, totals.protein_g, totals.carbs_g, totals.fat_g, body.source,
+            entry_id, slot, amount, unit, grams, t.kcal, t.protein_g, t.carbs_g, t.fat_g,
         )
-    return _entry_out(row)
+    return _entry_out(updated)
 
 
 @router.delete("/entries/{entry_id}", status_code=204)
@@ -329,3 +407,83 @@ async def delete_entry(entry_id: str, user: CurrentUser = Depends(get_current_us
         res = await conn.execute("DELETE FROM hearth.food_log WHERE id = $1::uuid", entry_id)
     if res.endswith(" 0"):
         raise HTTPException(404, "Entry not found")
+
+
+# ----------------------------------------------------------------------------
+# Finding foods: search, recents, favourites, barcode
+# ----------------------------------------------------------------------------
+
+
+@router.get("/foods/search", response_model=list[FoodHit])
+async def search_foods(
+    q: str = Query(..., min_length=1, max_length=80),
+    locale: str = Query("sv"),
+    user: CurrentUser = Depends(get_current_user),
+):
+    async with user_tx(user) as conn:
+        history = await recent_hits(conn, q, limit=5)
+        catalogue = await search_catalogue(conn, q, limit=30, locale=locale)
+        favs = {h.food.key for h in await favorite_hits(conn)}
+    return merge_hits(history, catalogue, favs)
+
+
+@router.get("/foods/recent", response_model=list[FoodHit])
+async def recent_foods(user: CurrentUser = Depends(get_current_user)):
+    async with user_tx(user) as conn:
+        hits = await recent_hits(conn, limit=30)
+        favs = {h.food.key for h in await favorite_hits(conn)}
+    for h in hits:
+        h.favorite = h.food.key in favs
+    return hits
+
+
+@router.get("/favorites", response_model=list[FoodHit])
+async def list_favorites(user: CurrentUser = Depends(get_current_user)):
+    async with user_tx(user) as conn:
+        return await favorite_hits(conn)
+
+
+@router.put("/favorites", response_model=FoodHit)
+async def put_favorite(body: FavoriteIn, user: CurrentUser = Depends(get_current_user)):
+    _portion(body.food, body.amount, body.unit)
+    async with user_tx(user) as conn:
+        await conn.execute(
+            """
+            INSERT INTO hearth.food_favorites (user_id, food_key, food, amount, unit)
+            VALUES (auth.uid(), $1, $2, $3, $4)
+            ON CONFLICT (user_id, food_key) DO UPDATE SET
+                food = EXCLUDED.food, amount = EXCLUDED.amount, unit = EXCLUDED.unit
+            """,
+            body.food.key, body.food.model_dump(), body.amount, body.unit,
+        )
+    return FoodHit(food=body.food, amount=body.amount, unit=body.unit, favorite=True)
+
+
+@router.delete("/favorites", status_code=204)
+async def delete_favorite(key: str = Query(...), user: CurrentUser = Depends(get_current_user)):
+    async with user_tx(user) as conn:
+        await conn.execute("DELETE FROM hearth.food_favorites WHERE food_key = $1", key)
+
+
+@router.get("/barcode/{code}", response_model=FoodHit)
+async def barcode_lookup(code: str, user: CurrentUser = Depends(get_current_user)):
+    """Catalogue first; a miss asks Open Food Facts and caches the product."""
+    if not valid_barcode(code):
+        raise HTTPException(400, "Not a barcode")
+    async with service_tx() as conn:
+        row = await cached_off(conn, code)
+    if row is None:
+        try:
+            product = await fetch_off(code)
+        except Exception as e:
+            raise HTTPException(502, f"Open Food Facts lookup failed: {e}")
+        if product is None:
+            raise HTTPException(404, "Product not found")
+        async with service_tx() as conn:
+            row = await store_off(conn, product)
+    food = food_from_row(row)
+    async with user_tx(user) as conn:
+        favs = {h.food.key for h in await favorite_hits(conn)}
+    unit = food.default_unit
+    return FoodHit(food=food, amount=1 if unit != "g" else 100, unit=unit,
+                   favorite=food.key in favs)

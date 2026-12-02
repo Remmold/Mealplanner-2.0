@@ -79,6 +79,17 @@ def compute_targets(
     )
 
 
+MEAL_SPLIT: dict[str, float] = {"breakfast": 0.25, "lunch": 0.30, "dinner": 0.35, "snack": 0.10}
+
+
+def meal_targets(kcal: int) -> dict[str, int]:
+    """Daily kcal split across meals (Lifesum-style budgets). Rounding error goes
+    to dinner so the budgets always add up to the daily target exactly."""
+    out = {slot: round(kcal * share) for slot, share in MEAL_SPLIT.items()}
+    out["dinner"] += kcal - sum(out.values())
+    return out
+
+
 def weeks_to_goal(weight_kg: float, goal_kg: float | None, weekly_loss_kg: float) -> float | None:
     if goal_kg is None or weekly_loss_kg <= 0 or weight_kg <= goal_kg:
         return None
