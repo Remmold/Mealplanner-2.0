@@ -10,13 +10,19 @@ import { Stat } from "./ui";
 const RING_R = 52;
 const RING_C = 2 * Math.PI * RING_R;
 
-export function CalorieRing({ eaten, target }: { eaten: number; target: number }) {
+// `expected` (day pace on) adds a tick across the ring where the user would be by
+// now on their meal times: the arc short of it = under pace, past it = over.
+export function CalorieRing({ eaten, target, expected }: { eaten: number; target: number; expected?: number }) {
   const { t } = useTranslation();
   const over = eaten > target;
   const frac = target > 0 ? Math.min(1, eaten / target) : 0;
   const remaining = Math.round(Math.abs(target - eaten));
+  const tick = expected && target > 0 ? ringTick(Math.min(1, expected / target)) : null;
+  const label = expected != null
+    ? t("today.eatenOfTargetPace", { eaten: Math.round(eaten), target, expected })
+    : t("today.eatenOfTarget", { eaten: Math.round(eaten), target });
   return (
-    <div className="ring" role="img" aria-label={t("today.eatenOfTarget", { eaten: Math.round(eaten), target })}>
+    <div className="ring" role="img" aria-label={label}>
       <svg viewBox="0 0 120 120" className="ring-svg">
         <circle className="ring-track" cx="60" cy="60" r={RING_R} />
         <circle
@@ -25,6 +31,12 @@ export function CalorieRing({ eaten, target }: { eaten: number; target: number }
           strokeDasharray={`${frac * RING_C} ${RING_C}`}
           transform="rotate(-90 60 60)"
         />
+        {tick && (
+          <>
+            <line className="ring-tick-halo" {...tick} />
+            <line className="ring-tick" {...tick} />
+          </>
+        )}
       </svg>
       <div className="ring-center">
         <span className="ring-value">{remaining}</span>
@@ -32,6 +44,15 @@ export function CalorieRing({ eaten, target }: { eaten: number; target: number }
       </div>
     </div>
   );
+}
+
+// A radial line across the track at `frac` of the way round, clockwise from the top.
+function ringTick(frac: number) {
+  const a = frac * 2 * Math.PI;
+  const at = (r: number) => [60 + r * Math.sin(a), 60 - r * Math.cos(a)];
+  const [x1, y1] = at(RING_R - 9);
+  const [x2, y2] = at(RING_R + 9);
+  return { x1, y1, x2, y2 };
 }
 
 export function MacroBars({ totals, targets }: { totals: Totals; targets: Targets }) {

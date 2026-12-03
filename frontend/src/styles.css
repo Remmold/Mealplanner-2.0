@@ -3019,7 +3019,14 @@ input[type="checkbox"] {
 .chart-tick-strong { font-weight: 700; fill: var(--ink); }
 
 /* Day pace (opt-in line under the macro bars) */
-.pace { display: flex; flex-direction: column; gap: var(--space-1); }
-.pace-head { font-size: 13px; color: var(--taupe); }
-.pace-track { height: 6px; background: var(--cream-3); border-radius: var(--r-pill); overflow: hidden; }
+.pace { display: flex; flex-direction: column; gap: var(--space-2); }
+.pace-verdict { font-size: 18px; font-weight: 600; color: var(--ink); }
+.pace-bar-row { display: flex; align-items: center; gap: var(--space-3); }
+.pace-pct { flex-shrink: 0; font-size: 13px; color: var(--taupe-2); font-variant-numeric: tabular-nums; }
+.pace-track { flex: 1; height: 8px; background: var(--cream-3); border-radius: var(--r-pill); overflow: hidden; }
 .pace-fill { height: 100%; background: var(--taupe-2); border-radius: var(--r-pill); transition: width 0.4s ease; }
+.pace-note { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: 13px; color: var(--taupe-2); }
+.pace-key { flex-shrink: 0; width: 3px; height: 14px; border-radius: 2px; background: var(--ink); }
+/* The pace tick on the calorie ring, with a paper halo so it reads over the arc. */
+.ring-tick-halo { stroke: var(--paper); stroke-width: 6; stroke-linecap: round; }
+.ring-tick { stroke: var(--ink); stroke-width: 3; stroke-linecap: round; }

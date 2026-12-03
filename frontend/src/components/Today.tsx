@@ -8,7 +8,7 @@ import {
 import AddFoodSheet from "./AddFoodSheet";
 import EditFoodEntry from "./EditFoodEntry";
 import { SLOTS } from "./FoodDetail";
-import DayPaceLine from "./DayPaceLine";
+import DayPaceLine, { useDayPace } from "./DayPaceLine";
 import GoalForm from "./GoalForm";
 import MealCard from "./MealCard";
 import { CalorieRing, MacroBars, WeightChart } from "./TodayCharts";
@@ -31,6 +31,7 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
   const [editing, setEditing] = useState<FoodEntry | null>(null);
   const [goalOpen, setGoalOpen] = useState(false);
   const [weightInput, setWeightInput] = useState("");
+  const pace = useDayPace(date === todayIso ? profile?.day_pace : null, day?.meal_targets);
 
   const reloadDay = useCallback(async () => {
     try {
@@ -93,7 +94,7 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
           <>
             <div className="today-ring-row">
               <Stat value={Math.round(day.totals.kcal)} label={t("today.eaten")} />
-              <CalorieRing eaten={day.totals.kcal} target={targets.kcal} />
+              <CalorieRing eaten={day.totals.kcal} target={targets.kcal} expected={pace?.expected} />
               <Stat value={targets.kcal} label={t("today.goal")} onClick={() => setGoalOpen(true)} aria-label={t("today.editGoal")} />
             </div>
             {day.base_target_kcal != null && day.base_target_kcal !== targets.kcal && (
@@ -101,10 +102,8 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
                 {t("today.adjustedNote", { kcal: day.base_target_kcal.toLocaleString(i18n.language) })}
               </p>
             )}
+            {pace && <DayPaceLine pace={pace} eaten={day.totals.kcal} />}
             <MacroBars totals={day.totals} targets={targets} />
-            {date === todayIso && profile?.day_pace?.enabled && day.meal_targets && (
-              <DayPaceLine pace={profile.day_pace} budgets={day.meal_targets} eaten={day.totals.kcal} />
-            )}
             <IconButton className="today-goal-btn" onClick={() => setGoalOpen(true)} aria-label={t("today.editGoal")}>
               <Target size={18} />
             </IconButton>
