@@ -142,8 +142,10 @@ async def get_food_day(ctx: ToolContext, day: str = "") -> str:
     t, tot = out.targets, out.totals
     lines = [f"Day {out.date}"]
     if t:
+        adjusted = (f" (normally {out.base_target_kcal}, adjusted by the weekly budget — see "
+                    "get_week_budget)") if out.base_target_kcal not in (None, t.kcal) else ""
         lines.append(
-            f"Target {t.kcal} kcal · eaten {round(tot.kcal)} · left {t.kcal - round(tot.kcal)} · "
+            f"Target {t.kcal} kcal{adjusted} · eaten {round(tot.kcal)} · left {t.kcal - round(tot.kcal)} · "
             f"protein {round(tot.protein_g)}/{t.protein_g} g · carbs {round(tot.carbs_g)}/{t.carbs_g} g · "
             f"fat {round(tot.fat_g)}/{t.fat_g} g"
         )
@@ -306,6 +308,49 @@ async def get_weights(ctx: ToolContext, days: int = 90) -> str:
     if not rows:
         return "No weigh-ins in that period."
     return "\n".join(f"{w.logged_on}: {w.weight_kg:g} kg" for w in rows)
+
+
+async def get_week_budget(ctx: ToolContext, day: str = "") -> str:
+    """The weekly kcal budget (Monday–Sunday) around `day` (default today): the week
+    is one budget, so kcal over or under target on earlier days is spread over the
+    days left. Shows each day's normal and adjusted target and what was eaten, the
+    balance carried into the day, and the day's catch-up target (never below the safe
+    floor, never above +25 %). Unlogged past days count as eaten at target."""
+    try:
+        w = await tr.get_week(_parse_day(day), ctx.user)
+    except Exception as e:  # noqa: BLE001
+        return f"Error: {_error(e)}"
+    lines = [f"Week {w.week_start}–{w.week_end} · budget {w.budget} kcal · eaten so far {w.eaten_so_far}"]
+    for x in w.days:
+        eaten = "not logged" if x.eaten is None else f"ate {round(x.eaten)}"
+        adj = f" (adjusted {x.adjusted})" if x.adjusted not in (None, x.target) else ""
+        lines.append(f"  {x.day}: target {x.target if x.target is not None else '—'}{adj} · {eaten}")
+    if w.adjusted is not None:
+        carried = ("on budget" if w.balance_before == 0 else
+                   f"{abs(w.balance_before)} kcal {'under' if w.balance_before > 0 else 'over'}")
+        lines.append(f"Carried into {day or 'today'}: {carried} → target {w.adjusted} kcal "
+                     f"(normal {w.base}) for each of the {w.remaining_days} days left")
+        if w.floor_limited:
+            lines.append(f"Held at the safe minimum; {abs(w.unabsorbed)} kcal can't be caught up this week.")
+        if w.cap_limited:
+            lines.append(f"Capped at +25 %; {w.unabsorbed} saved kcal won't be used this week.")
+    return "\n".join(lines)
+
+
+async def get_kcal_history(ctx: ToolContext, weeks: int = 4) -> str:
+    """kcal eaten per day against the target over the last `weeks` weeks (1–26, default
+    4), and each week's total vs its budget (+ = under budget). Unlogged days count
+    at target in the weekly totals."""
+    h = await tr.get_kcal_history(max(1, min(weeks, 26)), ctx.user)
+    lines = []
+    for wk in h.weeks:
+        sign = "under" if wk.balance >= 0 else "over"
+        lines.append(f"Week of {wk.week_start}: {abs(wk.balance)} kcal {sign} budget over "
+                     f"{wk.days_so_far} days ({wk.logged_days} logged)")
+    lines.append("Days: " + "; ".join(
+        f"{x.day} {'—' if x.eaten is None else round(x.eaten)}/{x.adjusted or x.target or '—'}"
+        for x in h.days))
+    return "\n".join(lines)
 
 
 async def get_journey(ctx: ToolContext) -> str:
@@ -784,7 +829,8 @@ TRACKER_EXECUTORS = {
 
 READ_TOOLS = [
     get_food_day, get_food_week, search_foods, get_recent_foods, get_favorite_foods,
-    lookup_barcode, get_goal, preview_goal, get_weights, get_journey,
+    lookup_barcode, get_goal, preview_goal, get_weights, get_journey, get_week_budget,
+    get_kcal_history,
 ]
 WRITE_TOOLS = [
     propose_log_foods, propose_quick_kcal, propose_update_food_entry, propose_delete_food_entry,

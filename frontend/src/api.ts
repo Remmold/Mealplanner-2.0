@@ -1025,10 +1025,46 @@ export interface FoodEntry {
 }
 export interface DayLog {
   date: string;
+  // After the weekly budget's catch-up; base_target_kcal is the normal target.
   targets: Targets | null;
   meal_targets: Record<MealSlot, number> | null;
   totals: Totals;
   entries: FoodEntry[];
+  base_target_kcal: number | null;
+}
+
+// ---- Weekly kcal budget -------------------------------------------------
+export interface BudgetDay { day: string; target: number | null; eaten: number | null; adjusted: number | null }
+export interface WeekBudget {
+  week_start: string;
+  week_end: string;
+  days: BudgetDay[];
+  budget: number;
+  eaten_so_far: number;
+  balance_before: number;
+  remaining_days: number;
+  base: number | null;
+  adjusted: number | null;
+  floor_limited: boolean;
+  cap_limited: boolean;
+  unabsorbed: number;
+}
+export interface HistoryWeek {
+  week_start: string;
+  budget: number;
+  counted: number;
+  balance: number;
+  logged_days: number;
+  days_so_far: number;
+}
+export interface KcalHistory { days: BudgetDay[]; weeks: HistoryWeek[] }
+
+export async function fetchWeekBudget(date: string): Promise<WeekBudget> {
+  return json(await authFetch(`/tracking/week?date=${date}`));
+}
+
+export async function fetchKcalHistory(weeks = 4): Promise<KcalHistory> {
+  return json(await authFetch(`/tracking/kcal-history?weeks=${weeks}`));
 }
 export interface BodyProfile {
   sex: Sex | null;

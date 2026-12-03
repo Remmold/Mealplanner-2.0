@@ -40,6 +40,8 @@ ROUTE_TO_TOOL = {
     ("POST", "/tracking/checkin/accept"): "propose_accept_checkin",
     ("POST", "/tracking/checkin/dismiss"): "propose_dismiss_checkin",
     ("PUT", "/tracking/calibration"): "propose_set_calibration",
+    ("GET", "/tracking/week"): "get_week_budget",
+    ("GET", "/tracking/kcal-history"): "get_kcal_history",
 }
 
 

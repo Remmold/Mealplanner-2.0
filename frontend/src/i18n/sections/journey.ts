@@ -57,6 +57,12 @@ export const journeyEn = {
   milestoneProjected: "on current trend {{date}}",
   milestoneReached: "reached {{date}}",
   milestoneGoal: "goal",
+  // kcal over time
+  historyTitle: "kcal over the last 4 weeks",
+  historyWeek: "Week of {{date}}",
+  historyLogged: "{{logged}} of {{days}} days logged",
+  historyUnder: "{{kcal}} under",
+  historyOver: "{{kcal}} over",
 };
 
 export const journeySv: typeof journeyEn = {
@@ -113,4 +119,9 @@ export const journeySv: typeof journeyEn = {
   milestoneProjected: "i nuvarande takt {{date}}",
   milestoneReached: "nådd {{date}}",
   milestoneGoal: "mål",
+  historyTitle: "kcal de senaste 4 veckorna",
+  historyWeek: "Veckan från {{date}}",
+  historyLogged: "{{logged}} av {{days}} dagar loggade",
+  historyUnder: "{{kcal}} under",
+  historyOver: "{{kcal}} över",
 };

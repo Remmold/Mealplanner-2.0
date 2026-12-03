@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CalendarCheck, Target } from "lucide-react";
 import {
-  fetchBodyProfile, fetchDay, fetchJourney, fetchWeights, saveWeight,
-  type BodyProfileOut, type DayLog, type FoodEntry, type MealSlot, type WeightPoint,
+  fetchBodyProfile, fetchDay, fetchJourney, fetchWeekBudget, fetchWeights, saveWeight,
+  type BodyProfileOut, type DayLog, type FoodEntry, type MealSlot, type WeekBudget, type WeightPoint,
 } from "../api";
 import AddFoodSheet from "./AddFoodSheet";
 import EditFoodEntry from "./EditFoodEntry";
@@ -11,6 +11,7 @@ import { SLOTS } from "./FoodDetail";
 import GoalForm from "./GoalForm";
 import MealCard from "./MealCard";
 import { CalorieRing, MacroBars, WeightChart } from "./TodayCharts";
+import WeekBudgetCard from "./WeekBudgetCard";
 import WeekStrip, { isoLocal } from "./WeekStrip";
 import { Button, Card, ErrorBanner, IconButton, Input, Stat } from "./ui";
 
@@ -20,6 +21,7 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
   const todayIso = isoLocal(new Date());
   const [date, setDate] = useState(todayIso);
   const [day, setDay] = useState<DayLog | null>(null);
+  const [week, setWeek] = useState<WeekBudget | null>(null);
   const [version, setVersion] = useState(0);
   const [profile, setProfile] = useState<BodyProfileOut | null>(null);
   const [weights, setWeights] = useState<WeightPoint[]>([]);
@@ -31,7 +33,9 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
 
   const reloadDay = useCallback(async () => {
     try {
-      setDay(await fetchDay(date));
+      const [d, w] = await Promise.all([fetchDay(date), fetchWeekBudget(date).catch(() => null)]);
+      setDay(d);
+      setWeek(w);
       setVersion((v) => v + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -91,6 +95,11 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
               <CalorieRing eaten={day.totals.kcal} target={targets.kcal} />
               <Stat value={targets.kcal} label={t("today.goal")} onClick={() => setGoalOpen(true)} aria-label={t("today.editGoal")} />
             </div>
+            {day.base_target_kcal != null && day.base_target_kcal !== targets.kcal && (
+              <p className="muted text-small text-center m-0">
+                {t("today.adjustedNote", { kcal: day.base_target_kcal.toLocaleString(i18n.language) })}
+              </p>
+            )}
             <MacroBars totals={day.totals} targets={targets} />
             <IconButton className="today-goal-btn" onClick={() => setGoalOpen(true)} aria-label={t("today.editGoal")}>
               <Target size={18} />
@@ -106,6 +115,12 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
           </div>
         )}
       </Card>
+
+      {week && targets && (
+        <div className="mt-4">
+          <WeekBudgetCard week={week} day={date} today={todayIso} />
+        </div>
+      )}
 
       <div className="col mt-4">
         {SLOTS.map((s) => (

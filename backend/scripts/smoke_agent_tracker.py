@@ -112,6 +112,10 @@ async def run(user_id: str) -> None:
 
         journey = await t.get_journey(ctx)
         check(journey.startswith(("Start ", "No weigh-ins")), f"get_journey answers: {journey.splitlines()[0]}")
+        week = await t.get_week_budget(ctx)
+        check(week.startswith("Week ") and len(week.splitlines()) >= 8,
+              f"get_week_budget answers: {week.splitlines()[0]}")
+        check((await t.get_kcal_history(ctx, 4)).count("Week of ") == 4, "get_kcal_history covers 4 weeks")
         original_adjust = int(re.search(r"burn_calibration_kcal=([+-]\d+)", goal).group(1))
         try:
             await apply(await t.propose_set_calibration(ctx, original_adjust + 100), "calibration +100")

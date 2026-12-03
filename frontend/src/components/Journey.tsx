@@ -6,6 +6,7 @@ import {
   type Journey as JourneyData, type JourneyCheckin,
 } from "../api";
 import JourneyChart, { type JourneyRange } from "./JourneyChart";
+import KcalHistoryCard from "./KcalHistoryCard";
 import { Button, Card, Empty, ErrorBanner, List, ListRow, ListRowText, Stat, Tabs } from "./ui";
 
 function useFormat() {
@@ -134,6 +135,8 @@ export default function Journey() {
         {data.goal_kg == null && <p className="muted m-0">{t("journey.noGoal")}</p>}
         <JourneyChart journey={data} range={range} />
       </Card>
+
+      <KcalHistoryCard />
 
       {data.formula_burn != null && (
         <Card className="col">

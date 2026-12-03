@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useId, useMemo, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { Journey, JourneyPoint } from "../api";
+import { useMeasuredWidth } from "../lib/useMeasuredWidth";
 
 // Plan (neutral, dashed reference), expected-from-logging (blue) and actual
 // trend + weigh-ins (terracotta). The blue/terracotta pair passed the dataviz
@@ -54,17 +55,8 @@ export default function JourneyChart({ journey, range }: { journey: Journey; ran
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const [hover, setHover] = useState<number | null>(null);
-  const boxRef = useRef<HTMLDivElement>(null);
-  const [W, setW] = useState(640);
+  const [boxRef, W] = useMeasuredWidth<HTMLDivElement>();
   const clipId = `journey-plot-${useId()}`;
-
-  useLayoutEffect(() => {
-    const el = boxRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([entry]) => setW(Math.max(280, Math.round(entry.contentRect.width))));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
 
   const data = useMemo(() => {
     const plan = pts(journey.plan);

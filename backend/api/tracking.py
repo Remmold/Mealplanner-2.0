@@ -25,8 +25,10 @@ from api.food_catalog import (
 )
 from api.food_parse import FoodDraft, Slot, parse_food
 from api import journey as jy
+from api import kcal_budget as kb
 from api.nutrition_targets import (
-    ACTIVITY_FACTOR, Activity, Sex, bmr_mifflin, compute_targets, meal_targets, weeks_to_goal,
+    ACTIVITY_FACTOR, KCAL_FLOOR, Activity, Sex, bmr_mifflin, compute_targets, meal_targets,
+    weeks_to_goal,
 )
 from api.servings import Food, Totals, grams_for, sum_totals, totals_for
 
@@ -119,10 +121,13 @@ class EntryOut(BaseModel):
 
 class DayOut(BaseModel):
     date: str
+    # The day's targets after the weekly budget's catch-up (what the ring counts
+    # down from); base_target_kcal is the normal target before it.
     targets: TargetsOut | None
     meal_targets: dict[str, int] | None
     totals: Totals
     entries: list[EntryOut]
+    base_target_kcal: int | None = None
 
 
 class FavoriteIn(BaseModel):
@@ -322,13 +327,19 @@ async def get_day(
             f"SELECT {_ENTRY_COLS} FROM hearth.food_log WHERE eaten_on = $1 ORDER BY created_at",
             day,
         )
+        week = await _week(conn, day)
     entries = [_entry_out(r) for r in rows]
+    targets, meals = prof.targets, prof.meal_targets
+    if targets is not None and week.adjusted is not None and week.adjusted != targets.kcal:
+        targets = _targets_at_kcal(prof, day, week.adjusted)
+        meals = meal_targets(targets.kcal)
     return DayOut(
         date=day.isoformat(),
-        targets=prof.targets,
-        meal_targets=prof.meal_targets,
+        targets=targets,
+        meal_targets=meals,
         totals=sum_totals([e.totals for e in entries]),
         entries=entries,
+        base_target_kcal=prof.targets.kcal if prof.targets else None,
     )
 
 
@@ -347,6 +358,149 @@ async def get_days(
             start, end,
         )
     return {r["eaten_on"].isoformat(): round(float(r["kcal"]), 1) for r in rows}
+
+
+# ---- Weekly kcal budget ------------------------------------------------------
+
+
+class BudgetDayOut(BaseModel):
+    day: str
+    target: int | None
+    eaten: float | None
+    adjusted: int | None
+
+
+class WeekBudgetOut(BaseModel):
+    week_start: str
+    week_end: str
+    days: list[BudgetDayOut]
+    budget: int
+    eaten_so_far: int
+    balance_before: int
+    remaining_days: int
+    base: int | None
+    adjusted: int | None
+    floor_limited: bool
+    cap_limited: bool
+    unabsorbed: int
+
+
+class HistoryWeekOut(BaseModel):
+    week_start: str
+    budget: int
+    counted: int        # logged kcal + target for unlogged days (as the budget counts them)
+    balance: int        # budget - counted over the days so far (+ = under)
+    logged_days: int
+    days_so_far: int
+
+
+class KcalHistoryOut(BaseModel):
+    days: list[BudgetDayOut]
+    weeks: list[HistoryWeekOut]
+
+
+async def _targets_by_day(conn, days: list[date]) -> dict[date, int | None]:
+    """Each day's normal target from its latest weigh-in on or before it (future
+    days use today's): one profile read + one weigh-in read for any range."""
+    prof, adjust = await _profile_row(conn)
+    rows = await conn.fetch("SELECT logged_on, weight_kg FROM hearth.weight_log ORDER BY logged_on")
+    weights = [(r["logged_on"], float(r["weight_kg"])) for r in rows]
+    today = date.today()
+    out: dict[date, int | None] = {}
+    for d in days:
+        ref = min(d, today)
+        w = next((kg for day, kg in reversed(weights) if day <= ref), None)
+        t = _with_targets(prof, w, ref, adjust).targets
+        out[d] = t.kcal if t else None
+    return out
+
+
+async def _eaten_by_day(conn, start: date, end: date) -> dict[date, float]:
+    rows = await conn.fetch(
+        "SELECT eaten_on, sum(kcal) AS kcal FROM hearth.food_log "
+        "WHERE eaten_on BETWEEN $1 AND $2 GROUP BY eaten_on",
+        start, end,
+    )
+    return {r["eaten_on"]: float(r["kcal"]) for r in rows}
+
+
+async def _floor(conn) -> int:
+    prof, _ = await _profile_row(conn)
+    return KCAL_FLOOR[prof.sex] if prof.sex else 0
+
+
+async def _week(conn, as_of: date) -> kb.WeekBudget:
+    start = kb.monday_of(as_of)
+    days = [start + timedelta(days=i) for i in range(7)]
+    targets = await _targets_by_day(conn, days)
+    eaten = await _eaten_by_day(conn, start, days[-1])
+    return kb.week_budget(as_of, targets, eaten, await _floor(conn))
+
+
+def _targets_at_kcal(prof: BodyProfileOut, day: date, kcal: int) -> TargetsOut:
+    """The day's targets with kcal moved to the budget's catch-up value: protein
+    stays, fat is its share of the new kcal, carbs take the rest."""
+    t = compute_targets(
+        sex=prof.sex, weight_kg=prof.current_weight_kg, height_cm=prof.height_cm,  # type: ignore[arg-type]
+        age=day.year - prof.birth_year, activity=prof.activity,  # type: ignore[operator]
+        weekly_loss_kg=prof.weekly_loss_kg, kcal_override=kcal,
+        goal_weight_kg=prof.goal_weight_kg, tdee_adjust=prof.tdee_adjust_kcal,
+    )
+    return TargetsOut(**t.__dict__)
+
+
+def _budget_days(w: kb.WeekBudget, until: date | None = None) -> list[BudgetDayOut]:
+    return [
+        BudgetDayOut(day=x.day.isoformat(), target=x.target, eaten=x.eaten, adjusted=x.adjusted)
+        for x in w.days if until is None or x.day <= until
+    ]
+
+
+@router.get("/week", response_model=WeekBudgetOut)
+async def get_week(
+    day: date = Query(..., alias="date"), user: CurrentUser = Depends(get_current_user),
+):
+    """The Monday–Sunday kcal budget around `date`: each day's normal and catch-up
+    target, what's eaten, the balance carried in and today's adjusted target."""
+    async with user_tx(user) as conn:
+        w = await _week(conn, day)
+    return WeekBudgetOut(
+        week_start=w.week_start.isoformat(), week_end=w.week_end.isoformat(),
+        days=_budget_days(w), budget=w.budget, eaten_so_far=w.eaten_so_far,
+        balance_before=w.balance_before, remaining_days=w.remaining_days, base=w.base,
+        adjusted=w.adjusted, floor_limited=w.floor_limited, cap_limited=w.cap_limited,
+        unabsorbed=w.unabsorbed,
+    )
+
+
+@router.get("/kcal-history", response_model=KcalHistoryOut)
+async def get_kcal_history(
+    weeks: int = Query(4, ge=1, le=26), user: CurrentUser = Depends(get_current_user),
+):
+    """Daily kcal vs target over the last `weeks` weeks (up to today) plus each
+    week's total against its budget."""
+    today = date.today()
+    first = kb.monday_of(today) - timedelta(weeks=weeks - 1)
+    all_days = [first + timedelta(days=i) for i in range((today - first).days + 1)]
+    async with user_tx(user) as conn:
+        targets = await _targets_by_day(conn, all_days)
+        eaten = await _eaten_by_day(conn, first, today)
+        floor = await _floor(conn)
+    days: list[BudgetDayOut] = []
+    summary: list[HistoryWeekOut] = []
+    for i in range(weeks):
+        monday = first + timedelta(weeks=i)
+        as_of = min(monday + timedelta(days=6), today)
+        w = kb.week_budget(as_of, targets, eaten, floor)
+        days += _budget_days(w, until=today)
+        so_far = [x for x in w.days if x.day <= as_of and x.target is not None]
+        counted = sum(x.eaten if x.eaten is not None else x.target for x in so_far)
+        summary.append(HistoryWeekOut(
+            week_start=monday.isoformat(), budget=w.budget,
+            counted=round(counted), balance=round(sum(x.target for x in so_far) - counted),
+            logged_days=sum(1 for x in so_far if x.eaten is not None), days_so_far=len(so_far),
+        ))
+    return KcalHistoryOut(days=days, weeks=summary)
 
 
 @router.post("/parse", response_model=FoodDraft)

@@ -3005,3 +3005,15 @@ input[type="checkbox"] {
 .legend-key { width: 24px; height: 8px; overflow: visible; }
 .journey-tooltip { top: var(--space-2); transform: translateX(-50%); white-space: nowrap; }
 .milestone-done { color: var(--sage); }
+
+/* ---------------------------------------------------------------------------
+   kcal columns (week budget on Today, 4-week history on Resan)
+   --------------------------------------------------------------------------- */
+.kcal-columns { position: relative; }
+.kcal-columns-svg { width: 100%; height: auto; display: block; overflow: visible; touch-action: pan-y; }
+.kcal-bar { fill: var(--sage); }
+.kcal-col-today .kcal-bar { fill: var(--sage-dark); }
+.kcal-target { stroke: var(--ink); stroke-width: 2; stroke-linecap: round; }
+.kcal-target-future { stroke: var(--taupe-3); }
+.kcal-unlogged { stroke: var(--taupe-3); stroke-width: 2; stroke-dasharray: 2 3; }
+.chart-tick-strong { font-weight: 700; fill: var(--ink); }

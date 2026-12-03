@@ -150,6 +150,23 @@ async def run(user_id: str, with_ai: bool) -> None:
                 await c.put("/tracking/weight", json={"logged_on": DAY, "weight_kg": 110})
                 k2 = (await c.get("/tracking/day", params={"date": DAY})).json()["targets"]["kcal"]
                 check(k1 != k2, f"a new weigh-in changes that day's target ({k1} -> {k2} kcal)")
+
+                # Weekly budget: what DAY (a Saturday) over- or under-ate moves Sunday's target.
+                nxt = "2000-01-02"
+                wk = (await c.get("/tracking/week", params={"date": nxt})).json()
+                ate = sum(e["totals"]["kcal"] for e in (await c.get("/tracking/day", params={"date": DAY})).json()["entries"])
+                sat = next(x for x in wk["days"] if x["day"] == DAY)
+                check(wk["balance_before"] == round(sat["target"] - ate),
+                      f"Sunday carries Saturday's balance ({wk['balance_before']} kcal)")
+                want = wk["base"] + wk["balance_before"]
+                floor = 1500 if saved["sex"] == "male" else 1200
+                check(wk["adjusted"] == round(max(min(floor, wk["base"]), min(wk["base"] * 1.25, want))),
+                      f"Sunday's target {wk['base']} → {wk['adjusted']} (floor/cap respected)")
+                sun = (await c.get("/tracking/day", params={"date": nxt})).json()
+                check(sun["targets"]["kcal"] == wk["adjusted"] and sun["base_target_kcal"] == wk["base"],
+                      "the day view's ring target is the adjusted one, with the normal one alongside")
+                r = await c.get("/tracking/kcal-history", params={"weeks": 4})
+                check(r.status_code == 200 and len(r.json()["weeks"]) == 4, "kcal history for 4 weeks")
             else:
                 print("  skip  target checks: no complete goal profile for this user")
 
