@@ -349,6 +349,9 @@ async def resolve_food_key(conn, key: str) -> Food | None:
     food: catalogue keys from hearth.foods, anything else (AI estimates the user
     logged before) from their own log or favourites. `conn` is a user_tx."""
     source, _, source_id = key.partition(":")
+    snap = await _latest_snapshot(conn, key)
+    if snap is not None and snap.user_edited:
+        return snap
     if source in ("slv", "off", "custom") and source_id:
         row = await conn.fetchrow(
             f"SELECT {_FOOD_COLS} FROM hearth.foods WHERE source = $1 AND source_id = $2",
@@ -356,6 +359,10 @@ async def resolve_food_key(conn, key: str) -> Food | None:
         )
         if row is not None:
             return food_from_row(row)
+    return snap
+
+
+async def _latest_snapshot(conn, key: str) -> Food | None:
     snap = await conn.fetchval(
         """
         SELECT food FROM (

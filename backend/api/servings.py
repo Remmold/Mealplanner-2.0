@@ -80,6 +80,8 @@ class Food(BaseModel):
     servings: list[Serving]
     default_unit: str = "g"
     estimated: bool = False
+    # Renamed or given a unit by the user: their snapshot wins over the catalogue row.
+    user_edited: bool = False
 
     @model_validator(mode="after")
     def _countable_in_st(self) -> Food:
@@ -170,3 +172,32 @@ def sum_totals(parts: list[Totals]) -> Totals:
         carbs_g=round(sum(t.carbs_g for t in parts), 1),
         fat_g=round(sum(t.fat_g for t in parts), 1),
     )
+
+
+def edited_food(food: Food, *, name: str | None = None, unit: str | None = None,
+                grams: float | None = None) -> Food:
+    """The food renamed and/or with one household unit added or re-weighed (e.g.
+    skiva = 35 g for a bread the AI only knew in grams). The new unit becomes the
+    default. Raises ValueError for a unit outside UNITS or an implausible weight."""
+    data = food.model_dump()
+    if name is not None and name.strip():
+        data["name"] = name.strip()
+    if unit is not None:
+        if unit in ("g", "ml") or not valid_serving(unit, grams):
+            raise ValueError(f"{grams} g per {unit} isn't a plausible weight")
+        # st is derived from skiva/bit (Food._countable_in_st): drop it so it follows.
+        keep = [(s.unit, s.grams) for s in food.servings
+                if s.unit != unit and not (unit in ("skiva", "bit") and s.unit == "st")]
+        liquid = any(s.unit == "ml" for s in food.servings)
+        data["servings"] = [s.model_dump() for s in normalize_servings([(unit, grams), *keep], liquid=liquid)]
+        data["default_unit"] = unit
+    data["user_edited"] = True
+    return Food(**data)
+
+
+def as_whole_units(grams: float, unit_grams: float) -> float | None:
+    """grams expressed in the unit when that's a whole or half number (175 g of
+    35 g slices = 5), else None so the entry keeps its grams."""
+    n = grams / unit_grams
+    half = round(n * 2) / 2
+    return half if half > 0 and abs(n - half) <= 0.03 * n else None

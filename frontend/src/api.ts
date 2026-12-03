@@ -1004,6 +1004,7 @@ export interface Food {
   servings: Serving[];
   default_unit: string;
   estimated: boolean;
+  user_edited?: boolean;
 }
 // A food plus the portion to suggest (last used, favourite, or 1 × default unit).
 export interface FoodHit { food: Food; amount: number; unit: string; recent: boolean; favorite: boolean }
@@ -1241,6 +1242,14 @@ export async function updateFoodEntry(
   patch: { amount?: number; unit?: string; slot?: MealSlot },
 ): Promise<FoodEntry> {
   return json(await authFetch(`/tracking/entries/${id}`, { method: "PATCH", body: JSON.stringify(patch) }));
+}
+
+// Rename a food and/or add a unit; rewrites every logged entry and favourite with it.
+export async function editFood(
+  key: string,
+  change: { name?: string; unit?: string; grams?: number },
+): Promise<{ food: Food; entries: number; converted: number }> {
+  return json(await authFetch("/tracking/foods/edit", { method: "PUT", body: JSON.stringify({ key, ...change }) }));
 }
 
 export async function deleteFoodEntry(id: string): Promise<void> {

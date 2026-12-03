@@ -22,7 +22,7 @@ from api.day_pace import DayPace, day_fraction, expected_kcal, snack_allowed_now
 from api.db import user_tx
 from api.food_catalog import CustomFoodIn, FoodHit, resolve_food_key, valid_barcode
 from api.food_parse import ParsedItem, ground_items
-from api.servings import UNITS, Food, grams_for, totals_for
+from api.servings import UNITS, Food, edited_food, grams_for, totals_for
 
 SLOTS = ("breakfast", "lunch", "dinner", "snack")
 _SLOT_NAMES = {
@@ -37,7 +37,9 @@ class FoodLogItem(BaseModel):
     """One food to log. Either `food_key` (from search_foods, get_recent_foods,
     get_favorite_foods or lookup_barcode) plus amount + one of that food's units,
     or — for something not in the database — `name` plus your own estimate:
-    unit, grams_per_unit and the per-100 g values."""
+    unit, grams_per_unit and the per-100 g values. `name` is the food only, never
+    an amount ("Pågen limpa", not "Pågen limpa (5 skivor)"): count slices and
+    pieces as amount 5, unit "skiva" with grams_per_unit 35, so it can be reused."""
 
     food_key: str | None = None
     name: str | None = None
@@ -152,6 +154,7 @@ async def get_food_day(ctx: ToolContext, day: str = "") -> str:
         )
     else:
         lines.append(f"Eaten {round(tot.kcal)} kcal (no goal set — see get_goal).")
+    budgets = dict(out.meal_targets or {})
     if t and out.meal_targets and out.date == date.today().isoformat():
         prof = await tr.get_body_profile(ctx.user)
         if prof.day_pace and prof.day_pace.enabled:
@@ -162,14 +165,14 @@ async def get_food_day(ctx: ToolContext, day: str = "") -> str:
             lines.append(f"Day pace ({now:%H:%M}, {round(day_fraction(now, prof.day_pace) * 100)} % of the day "
                          f"gone): about {expected} kcal would be eaten by now on these meal times — {where}")
             eaten = {sl: sum(e.totals.kcal for e in out.entries if e.slot == sl) for sl in SLOTS}
-            snacks = snack_budget(now, prof.day_pace, out.meal_targets, eaten)
+            snacks = budgets["snack"] = snack_budget(now, prof.day_pace, out.meal_targets, eaten)
             lines.append(f"Snack buffer: {snacks} kcal for snacks today (normally {out.meal_targets.get('snack', 0)}; "
                          f"meals' excess comes off it, finished meals' leftovers go onto it) — "
                          f"{round(eaten['snack'])} eaten, {snack_allowed_now(now, prof.day_pace, snacks)} allowed by now")
     for slot in SLOTS:
         entries = [e for e in out.entries if e.slot == slot]
         kcal = round(sum(e.totals.kcal for e in entries))
-        budget = f" / {out.meal_targets[slot]}" if out.meal_targets else ""
+        budget = f" / {budgets[slot]}" if out.meal_targets else ""
         lines.append(f"{_slot(ctx, slot)} ({slot}): {kcal}{budget} kcal")
         lines += [f"  - {_entry_line(e, sv)}" for e in entries]
     return "\n".join(lines)
@@ -583,6 +586,41 @@ async def propose_favorite_food(
     )
 
 
+async def propose_edit_food(
+    ctx: ToolContext, food_key: str, name: str | None = None, unit: str | None = None,
+    grams_per_unit: float | None = None,
+) -> Proposal | str:
+    """PROPOSE fixing one of the user's foods (food_key from get_food_day's entries,
+    recents or favourites): rename it (no amounts in names) and/or add a household
+    unit with its weight, e.g. unit="skiva", grams_per_unit=35 for a bread only known
+    in grams. Updates every logged entry and favourite with that food; entries whose
+    grams are whole/half units switch to the unit. kcal never change."""
+    async with user_tx(ctx.user) as conn:
+        food = await resolve_food_key(conn, food_key)
+    if food is None:
+        return f"Unknown food_key '{food_key}'."
+    if unit is not None and grams_per_unit is None:
+        return "Give grams_per_unit with the unit."
+    try:
+        new = edited_food(food, name=name, unit=unit, grams=grams_per_unit)
+    except (ValueError, KeyError) as e:
+        return f"Error: {e}"
+    parts = []
+    if new.name != food.name:
+        parts.append(_msg(ctx, f"rename {food.name} to {new.name}", f"byt namn på {food.name} till {new.name}"))
+    if unit:
+        label = UNITS[unit][0 if _sv(ctx) else 1]
+        parts.append(_msg(ctx, f"add 1 {label} = {grams_per_unit:g} g", f"lägg till 1 {label} = {grams_per_unit:g} g"))
+    if not parts:
+        return "Nothing to change: give a new name and/or a unit with grams_per_unit."
+    text = "; ".join(parts)
+    return Proposal(
+        kind="food.edit",
+        summary=text[0].upper() + text[1:],
+        params={"key": food_key, "name": name, "unit": unit, "grams": grams_per_unit},
+    )
+
+
 async def propose_unfavorite_food(ctx: ToolContext, food_key: str) -> Proposal | str:
     """PROPOSE removing a food (food_key) from the favourites."""
     async with user_tx(ctx.user) as conn:
@@ -866,7 +904,14 @@ async def _exec_goal_update(user: CurrentUser, p: dict) -> tuple[str, dict[str, 
     return f"Goal updated.{target}", {}
 
 
+async def _exec_food_edit(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    out = await tr.edit_food(tr.FoodEditIn(**p), user)
+    moved = f" {out.converted} entr{'y' if out.converted == 1 else 'ies'} now in {UNITS[p['unit']][1]}." if out.converted else ""
+    return f"Updated {out.food.name} in {out.entries} logged entr{'y' if out.entries == 1 else 'ies'}.{moved}", {}
+
+
 TRACKER_EXECUTORS = {
+    "food.edit": _exec_food_edit,
     "food.log": _exec_food_log,
     "food.quick": _exec_food_log,
     "food.update": _exec_food_update,
@@ -892,5 +937,5 @@ WRITE_TOOLS = [
     propose_log_foods, propose_quick_kcal, propose_update_food_entry, propose_delete_food_entry,
     propose_favorite_food, propose_unfavorite_food, propose_create_product, propose_log_weight,
     propose_delete_weight, propose_update_goal, propose_accept_checkin, propose_dismiss_checkin,
-    propose_set_calibration, propose_set_day_pace,
+    propose_set_calibration, propose_set_day_pace, propose_edit_food,
 ]

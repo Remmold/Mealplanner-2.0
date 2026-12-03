@@ -145,7 +145,9 @@ _SYSTEM = (
     "- title: a short human name for the whole meal, in the user's language.\n"
     "- slot: only set it if the user says which meal it was (breakfast/frukost, "
     "lunch, dinner/middag, snack/mellanmål); otherwise null.\n"
-    "- Item names are in the user's language. If the input is not food, return no items."
+    "- Item names are in the user's language and name the food only, never an amount "
+    "('Pågen limpa', not 'Pågen limpa (5 skivor)'): counts go in amount + unit "
+    "(5 skiva, grams_per_unit 35). If the input is not food, return no items."
 )
 
 _agent = Agent(

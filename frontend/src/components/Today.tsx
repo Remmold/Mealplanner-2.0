@@ -9,6 +9,7 @@ import AddFoodSheet from "./AddFoodSheet";
 import EditFoodEntry from "./EditFoodEntry";
 import { SLOTS } from "./FoodDetail";
 import DayPaceLine, { useDayPace } from "./DayPaceLine";
+import { snackBudget } from "../lib/dayPace";
 import GoalForm from "./GoalForm";
 import MealCard from "./MealCard";
 import { CalorieRing, MacroBars, WeightChart } from "./TodayCharts";
@@ -137,7 +138,8 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
             key={s}
             slot={s}
             entries={day?.entries.filter((e) => e.slot === s) ?? []}
-            budget={day?.meal_targets?.[s] ?? null}
+            budget={s === "snack" && pace && day ? snackBudget(pace.now, pace.pace, pace.budgets, eatenBySlot(day))
+              : day?.meal_targets?.[s] ?? null}
             onAdd={() => setAddTo(s)}
             onOpen={setEditing}
           />

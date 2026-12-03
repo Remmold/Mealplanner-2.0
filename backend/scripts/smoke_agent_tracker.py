@@ -76,6 +76,16 @@ async def run(user_id: str) -> None:
 
         bad = await t.propose_log_foods(ctx, "breakfast", [t.FoodLogItem(food_key=key, amount=1, unit="dl")], DAY)
         check(isinstance(bad, str) and "no unit 'dl'" in bad, "a unit the food doesn't have is refused")
+
+        cheese = "est:smoke-ost"
+        await apply(await t.propose_edit_food(ctx, cheese, name="Smoke-ost lagrad", unit="bit", grams_per_unit=20),
+                    "rename the estimate and add 1 bit = 20 g")
+        line = next(x for x in (await t.get_food_day(ctx, DAY)).splitlines() if f"entry_id={ids[1]}" in x)
+        check("Smoke-ost lagrad" in line and "1 piece (20 g)" in line and "| 70 kcal" in line,
+              f"renamed, now 1 bit, same kcal: {line.strip()}")
+        check(isinstance(await t.propose_edit_food(ctx, cheese, unit="skiva", grams_per_unit=900), str),
+              "an implausible slice weight is refused")
+        check("Smoke-ost lagrad" in await t.get_recent_foods(ctx), "recents offer the renamed food")
         check(isinstance(await t.propose_delete_food_entry(ctx, "nope"), str), "unknown entry_id is refused")
 
         created = await apply(await t.propose_quick_kcal(ctx, "snack", 123, "Smoke", DAY), "quick 123 kcal")

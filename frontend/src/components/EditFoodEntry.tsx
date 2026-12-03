@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import {
   deleteFavorite, deleteFoodEntry, fetchFavorites, saveFavorite, updateFoodEntry,
   type FoodEntry, type MealSlot,
 } from "../api";
+import EditFoodForm from "./EditFoodForm";
 import FoodDetail, { SLOTS } from "./FoodDetail";
 import { Button, ErrorBanner, Modal, Select } from "./ui";
 
@@ -22,6 +23,7 @@ export default function EditFoodEntry({
   const [error, setError] = useState<string | null>(null);
   const [favorite, setFavorite] = useState(false);
   const [slot, setSlot] = useState<MealSlot>(entry.slot);
+  const [editingFood, setEditingFood] = useState(false);
   const food = entry.food;
 
   useEffect(() => {
@@ -58,7 +60,10 @@ export default function EditFoodEntry({
   return (
     <Modal open onClose={onClose} title={t("today.editTitle")}>
       <ErrorBanner className="mb-3">{error}</ErrorBanner>
-      {food && entry.amount != null && entry.unit ? (
+      {food && editingFood ? (
+        <EditFoodForm food={food} onCancel={() => setEditingFood(false)} onDone={() => { onChanged(); onClose(); }} />
+      ) : food && entry.amount != null && entry.unit ? (
+        <>
         <FoodDetail
           food={food}
           amount={entry.amount}
@@ -71,6 +76,10 @@ export default function EditFoodEntry({
           onSubmit={(amount, unit, toSlot) => void run(() => updateFoodEntry(entry.id, { amount, unit, slot: toSlot }))}
           onDelete={remove}
         />
+        <Button variant="ghost" block className="mt-2" onClick={() => setEditingFood(true)}>
+          <Pencil size={16} /><span className="ml-1">{t("today.editFood")}</span>
+        </Button>
+        </>
       ) : (
         <div className="col">
           <h2 className="m-0">{entry.title}</h2>

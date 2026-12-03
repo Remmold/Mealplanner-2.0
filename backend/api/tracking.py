@@ -31,7 +31,7 @@ from api.nutrition_targets import (
     ACTIVITY_FACTOR, KCAL_FLOOR, Activity, Sex, bmr_mifflin, compute_targets, meal_targets,
     weeks_to_goal,
 )
-from api.servings import Food, Totals, grams_for, sum_totals, totals_for
+from api.servings import Food, Totals, as_whole_units, edited_food, grams_for, sum_totals, totals_for
 
 router = APIRouter(prefix="/tracking", tags=["tracking"])
 
@@ -568,6 +568,59 @@ async def create_entries(body: EntryIn, user: CurrentUser = Depends(get_current_
             )
             out.append(_entry_out(row))
     return out
+
+
+class FoodEditIn(BaseModel):
+    key: str
+    name: str | None = Field(None, max_length=120)
+    unit: str | None = None
+    grams: float | None = Field(None, gt=0, le=3000)
+
+
+class FoodEditOut(BaseModel):
+    food: Food
+    entries: int
+    converted: int
+
+
+@router.put("/foods/edit", response_model=FoodEditOut)
+async def edit_food(body: FoodEditIn, user: CurrentUser = Depends(get_current_user)):
+    """Rename one of the user's foods and/or add a household unit with its weight
+    (skiva = 35 g). Rewrites the snapshot in every logged entry and favourite with
+    that key, so recents, search history and favourites offer it from now on;
+    entries whose grams are a whole or half number of the new unit switch to it.
+    Grams, and so kcal, never change."""
+    if body.unit is not None and body.grams is None:
+        raise HTTPException(422, "Give the grams per unit.")
+    async with user_tx(user) as conn:
+        rows = await conn.fetch(
+            "SELECT id::text, food, title, grams FROM hearth.food_log "
+            "WHERE food->>'key' = $1 ORDER BY created_at DESC", body.key)
+        fav = await conn.fetchval("SELECT food FROM hearth.food_favorites WHERE food_key = $1", body.key)
+        if not rows and fav is None:
+            raise HTTPException(404, "You haven't logged that food.")
+        try:
+            new = edited_food(Food(**(rows[0]["food"] if rows else fav)),
+                              name=body.name, unit=body.unit, grams=body.grams)
+        except (ValueError, KeyError) as e:
+            raise HTTPException(422, str(e)) from e
+        snap = new.model_dump()
+        unit_g = next((s.grams for s in new.servings if s.unit == body.unit), None)
+        converted = 0
+        for r in rows:
+            old_name = Food(**r["food"]).name
+            title = new.name if r["title"] == old_name else r["title"]
+            n = as_whole_units(float(r["grams"]), unit_g) if unit_g and r["grams"] else None
+            if n is not None:
+                converted += 1
+                await conn.execute(
+                    "UPDATE hearth.food_log SET food = $2, title = $3, amount = $4, unit = $5 WHERE id = $1::uuid",
+                    r["id"], snap, title, n, body.unit)
+            else:
+                await conn.execute("UPDATE hearth.food_log SET food = $2, title = $3 WHERE id = $1::uuid",
+                                   r["id"], snap, title)
+        await conn.execute("UPDATE hearth.food_favorites SET food = $2 WHERE food_key = $1", body.key, snap)
+    return FoodEditOut(food=new, entries=len(rows), converted=converted)
 
 
 @router.patch("/entries/{entry_id}", response_model=EntryOut)
