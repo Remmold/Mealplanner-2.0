@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, CalendarDays, Compass, Flame, LogOut, ShoppingCart, Sparkles, Users, Wrench } from "lucide-react";
+import { BookOpen, CalendarDays, Compass, Flame, LogOut, ShoppingCart, Sparkles, TrendingDown, Users, Wrench } from "lucide-react";
 import { onNavigate, dataChanged } from "./api";
 import { loadIngredientNamesSv } from "./i18n/ingredientNames";
 import { LANG_STORAGE_KEY } from "./i18n";
@@ -23,8 +23,9 @@ import Profile from "./components/Profile";
 import Explore from "./components/Explore";
 import Admin from "./components/Admin";
 import Today from "./components/Today";
+import Journey from "./components/Journey";
 
-type Tab = "today" | "plan" | "recipe" | "explore" | "shopping" | "profile" | "admin";
+type Tab = "today" | "journey" | "plan" | "recipe" | "explore" | "shopping" | "profile" | "admin";
 
 // Calorie tracking (Today) is the primary surface. Plan, recipes, explore and
 // shopping are hidden from the nav but kept routable (deep links + chat
@@ -32,12 +33,14 @@ type Tab = "today" | "plan" | "recipe" | "explore" | "shopping" | "profile" | "a
 // `labelKey` is a const i18n key so the typed t() accepts it directly.
 const TABS = [
   { id: "today",      labelKey: "nav.today" },
+  { id: "journey",    labelKey: "nav.journey" },
   { id: "profile",    labelKey: "nav.household" },
 ] as const satisfies { id: Tab; labelKey: string }[];
 
 // Icons for the mobile bottom-nav (the desktop top-nav is text-only).
 const TAB_ICONS: Record<Tab, ComponentType<{ size?: number }>> = {
   today: Flame,
+  journey: TrendingDown,
   plan: CalendarDays,
   recipe: BookOpen,
   explore: Compass,
@@ -51,6 +54,7 @@ const TAB_ICONS: Record<Tab, ComponentType<{ size?: number }>> = {
 const PATH_TO_TAB: Record<string, Tab> = {
   "": "today",
   "today": "today",
+  "journey": "journey",
   "plan": "plan",
   "recipes": "recipe",
   "explore": "explore",
@@ -73,6 +77,7 @@ function parseRoute(pathname: string): Route {
 function buildRoute(tab: Tab, recipeId: string | null): string {
   if (tab === "recipe") return recipeId ? `/recipes/${encodeURIComponent(recipeId)}` : "/recipes";
   if (tab === "today") return "/today";
+  if (tab === "journey") return "/journey";
   if (tab === "plan") return "/plan";
   if (tab === "explore") return "/explore";
   if (tab === "shopping") return "/shopping";
@@ -347,7 +352,8 @@ export default function App() {
       </header>
 
       <main className="content">
-        {tab === "today" && <Today />}
+        {tab === "today" && <Today onOpenJourney={() => setTab("journey")} />}
+        {tab === "journey" && <Journey />}
         {tab === "recipe" && (
           <RecipeBuilder
             initialRecipeId={initialRecipeId}

@@ -36,6 +36,10 @@ ROUTE_TO_TOOL = {
     ("DELETE", "/tracking/favorites"): "propose_unfavorite_food",
     ("GET", "/tracking/barcode/{code}"): "lookup_barcode",
     ("POST", "/tracking/foods/custom"): "propose_create_product",
+    ("GET", "/tracking/journey"): "get_journey",
+    ("POST", "/tracking/checkin/accept"): "propose_accept_checkin",
+    ("POST", "/tracking/checkin/dismiss"): "propose_dismiss_checkin",
+    ("PUT", "/tracking/calibration"): "propose_set_calibration",
 }
 
 

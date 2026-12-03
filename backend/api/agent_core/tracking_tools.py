@@ -238,7 +238,8 @@ async def get_goal(ctx: ToolContext) -> str:
         f"sex={p.sex} birth_year={p.birth_year} height_cm={p.height_cm} "
         f"latest_weight_kg={p.current_weight_kg} activity={p.activity} "
         f"goal_weight_kg={p.goal_weight_kg} weekly_loss_kg={p.weekly_loss_kg} "
-        f"kcal_target_override={p.kcal_target_override}"
+        f"kcal_target_override={p.kcal_target_override} "
+        f"burn_calibration_kcal={p.tdee_adjust_kcal:+d}"
     ]
     if p.targets:
         t = p.targets
@@ -305,6 +306,53 @@ async def get_weights(ctx: ToolContext, days: int = 90) -> str:
     if not rows:
         return "No weigh-ins in that period."
     return "\n".join(f"{w.logged_on}: {w.weight_kg:g} kg" for w in rows)
+
+
+async def get_journey(ctx: ToolContext) -> str:
+    """The weight-loss journey (the app's 'Resan' page): start, trend weight now, goal,
+    when the plan and the current projection reach the goal, what the logged food says
+    the user should weigh today, daily burn by formula vs measured from their own
+    weigh-ins + logging (and the calibration in use), milestones every 5 kg with plan /
+    projected / reached dates, and the open weekly check-in with its suggestion."""
+    j = await tr.get_journey(ctx.user)
+    if j.start is None:
+        return "No weigh-ins yet — the journey starts at the first weigh-in."
+    lines = [
+        f"Start {j.start.kg:g} kg on {j.start.day} · trend now {j.trend_now_kg:g} kg · "
+        f"goal {j.goal_kg} kg at {j.pace_kg_week:g} kg/week",
+    ]
+    if j.expected:
+        lines.append(f"Should weigh today (from logged food): {j.expected[-1].kg:g} kg "
+                     f"({sum(p.assumed for p in j.expected)} unlogged days counted at target)")
+    lines.append(f"Goal date: plan {j.plan_goal_date or '—'} · projected eating to target "
+                 f"{j.projected_goal_date or '—'}")
+    if j.formula_burn is not None:
+        lines.append(f"Burn: formula {j.formula_burn} · in use {j.calibrated_burn} "
+                     f"(calibration {j.tdee_adjust_kcal:+d}) · daily target {j.target_kcal} kcal")
+    m = j.measurement
+    if m and m.ready:
+        lines.append(f"Measured burn {m.burn} kcal/day from {m.weighins} weigh-ins and "
+                     f"{m.logged_days} logged days ({m.window_start}–{m.window_end}), trend "
+                     f"{m.kg_per_week:+g} kg/week, avg intake {m.avg_intake}")
+    elif m:
+        lines.append(f"Measured burn not ready: {m.weighins}/{m.needs_weighins} weigh-ins over "
+                     f"{m.span_days}/{m.needs_span_days} days, {m.logged_days}/{m.needs_logged_days} "
+                     f"logged days in the window (the first 10 days are skipped as water weight)")
+    for x in j.milestones[:6]:
+        when = (f"reached {x.reached_on}" if x.reached_on
+                else f"plan {x.plan_date or '—'}, projected {x.projected_date or '—'}")
+        lines.append(f"Milestone {x.kg:g} kg: {when}")
+    c = j.checkin
+    if c:
+        trend = f"{c.trend_change_kg:+g} kg" if c.trend_change_kg is not None else "—"
+        lines.append(
+            f"Check-in {c.week_start}–{c.week_end}: trend {trend} vs plan {c.plan_change_kg:+g} kg, "
+            f"avg intake {c.avg_intake or '—'} on {c.logged_days}/7 logged days"
+            + (f"; suggests calibration {c.suggested_adjust:+d} → daily target "
+               f"{c.current_target_kcal} → {c.suggested_target_kcal} kcal "
+               "(propose_accept_checkin)" if c.suggested_adjust is not None else "; no change suggested")
+        )
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -645,6 +693,71 @@ async def _exec_weight_delete(user: CurrentUser, p: dict) -> tuple[str, dict[str
     return f"Removed the weigh-in on {p['logged_on']}.", {}
 
 
+async def propose_accept_checkin(ctx: ToolContext) -> Proposal | str:
+    """PROPOSE using this week's check-in suggestion: calibrate the daily burn to what
+    the user's own weigh-ins + logging measured, which changes the daily target."""
+    j = await tr.get_journey(ctx.user)
+    c = j.checkin
+    if c is None or c.suggested_adjust is None:
+        return "There's no check-in suggestion right now (see get_journey)."
+    return Proposal(
+        kind="journey.accept_checkin",
+        summary=_msg(
+            ctx,
+            f"Use the measured burn ({c.measured_burn} kcal/day): calibration {c.suggested_adjust:+d}, "
+            f"daily target {c.current_target_kcal} → {c.suggested_target_kcal} kcal",
+            f"Använd uppmätt förbrukning ({c.measured_burn} kcal/dag): kalibrering "
+            f"{c.suggested_adjust:+d}, dagligt mål {c.current_target_kcal} → {c.suggested_target_kcal} kcal",
+        ),
+        params={},
+    )
+
+
+async def propose_dismiss_checkin(ctx: ToolContext) -> Proposal | str:
+    """PROPOSE closing this week's check-in without changing anything."""
+    j = await tr.get_journey(ctx.user)
+    if j.checkin is None:
+        return "There's no open check-in."
+    return Proposal(
+        kind="journey.dismiss_checkin",
+        summary=_msg(ctx, f"Close the check-in for {j.checkin.week_start}–{j.checkin.week_end} without changes",
+                     f"Stäng avstämningen {j.checkin.week_start}–{j.checkin.week_end} utan ändringar"),
+        params={},
+    )
+
+
+async def propose_set_calibration(ctx: ToolContext, tdee_adjust_kcal: int) -> Proposal | str:
+    """PROPOSE setting the burn calibration directly, in kcal/day added to the formula
+    (-1500…1500; 0 = back to the plain formula)."""
+    try:
+        body = tr.CalibrationIn(tdee_adjust_kcal=tdee_adjust_kcal)
+    except ValidationError as e:
+        return f"Error: {_error(e)}"
+    return Proposal(
+        kind="journey.calibration",
+        summary=_msg(ctx, f"Set the burn calibration to {body.tdee_adjust_kcal:+d} kcal/day",
+                     f"Sätt förbrukningens kalibrering till {body.tdee_adjust_kcal:+d} kcal/dag"),
+        params=body.model_dump(),
+    )
+
+
+async def _exec_accept_checkin(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    out = await tr.accept_checkin(user)
+    target = f" Daily target is now {out.targets.kcal} kcal." if out.targets else ""
+    return f"Calibration set to {out.tdee_adjust_kcal:+d} kcal/day.{target}", {}
+
+
+async def _exec_dismiss_checkin(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    await tr.dismiss_checkin(user)
+    return "Check-in closed.", {}
+
+
+async def _exec_calibration(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    out = await tr.put_calibration(tr.CalibrationIn(**p), user)
+    target = f" Daily target is now {out.targets.kcal} kcal." if out.targets else ""
+    return f"Calibration set to {out.tdee_adjust_kcal:+d} kcal/day.{target}", {}
+
+
 async def _exec_goal_update(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
     if p.get("weight_kg") is not None:
         await tr.put_weight(tr.WeightIn(logged_on=date.today(), weight_kg=p["weight_kg"]), user)
@@ -664,14 +777,18 @@ TRACKER_EXECUTORS = {
     "weight.log": _exec_weight_log,
     "weight.delete": _exec_weight_delete,
     "goal.update": _exec_goal_update,
+    "journey.accept_checkin": _exec_accept_checkin,
+    "journey.dismiss_checkin": _exec_dismiss_checkin,
+    "journey.calibration": _exec_calibration,
 }
 
 READ_TOOLS = [
     get_food_day, get_food_week, search_foods, get_recent_foods, get_favorite_foods,
-    lookup_barcode, get_goal, preview_goal, get_weights,
+    lookup_barcode, get_goal, preview_goal, get_weights, get_journey,
 ]
 WRITE_TOOLS = [
     propose_log_foods, propose_quick_kcal, propose_update_food_entry, propose_delete_food_entry,
     propose_favorite_food, propose_unfavorite_food, propose_create_product, propose_log_weight,
-    propose_delete_weight, propose_update_goal,
+    propose_delete_weight, propose_update_goal, propose_accept_checkin, propose_dismiss_checkin,
+    propose_set_calibration,
 ]

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Target } from "lucide-react";
+import { CalendarCheck, Target } from "lucide-react";
 import {
-  fetchBodyProfile, fetchDay, fetchWeights, saveWeight,
+  fetchBodyProfile, fetchDay, fetchJourney, fetchWeights, saveWeight,
   type BodyProfileOut, type DayLog, type FoodEntry, type MealSlot, type WeightPoint,
 } from "../api";
 import AddFoodSheet from "./AddFoodSheet";
@@ -14,8 +14,9 @@ import { CalorieRing, MacroBars, WeightChart } from "./TodayCharts";
 import WeekStrip, { isoLocal } from "./WeekStrip";
 import { Button, Card, ErrorBanner, IconButton, Input, Stat } from "./ui";
 
-export default function Today() {
+export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) {
   const { t, i18n } = useTranslation();
+  const [checkinReady, setCheckinReady] = useState(false);
   const todayIso = isoLocal(new Date());
   const [date, setDate] = useState(todayIso);
   const [day, setDay] = useState<DayLog | null>(null);
@@ -42,6 +43,7 @@ export default function Today() {
   useEffect(() => {
     fetchBodyProfile().then(setProfile).catch(() => setProfile(null));
     fetchWeights(90).then(setWeights).catch(() => setWeights([]));
+    fetchJourney().then((j) => setCheckinReady(j.checkin != null)).catch(() => setCheckinReady(false));
   }, []);
 
   async function logWeight() {
@@ -72,6 +74,14 @@ export default function Today() {
       <WeekStrip date={date} today={todayIso} onPick={setDate} version={version} />
 
       <ErrorBanner>{error}</ErrorBanner>
+
+      {checkinReady && (
+        <Card variant="soft" className="row mb-3">
+          <CalendarCheck size={20} aria-hidden />
+          <span className="flex-1">{t("journey.checkinBanner")}</span>
+          <Button size="sm" onClick={onOpenJourney}>{t("journey.open")}</Button>
+        </Card>
+      )}
 
       <Card className="today-summary">
         {targets && day ? (

@@ -56,9 +56,12 @@ def compute_targets(
     weekly_loss_kg: float,
     kcal_override: int | None = None,
     goal_weight_kg: float | None = None,
+    tdee_adjust: int = 0,
 ) -> Targets:
+    """tdee_adjust: kcal/day the user's own data says the formula is off by
+    (accepted from a weekly check-in, see api.journey)."""
     bmr = bmr_mifflin(sex, weight_kg, height_cm, age)
-    tdee = bmr * ACTIVITY_FACTOR[activity]
+    tdee = bmr * ACTIVITY_FACTOR[activity] + tdee_adjust
     if kcal_override:
         kcal = float(kcal_override)
         floored = False

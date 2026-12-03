@@ -1044,8 +1044,86 @@ export interface BodyProfileOut extends BodyProfile {
   targets: Targets | null;
   meal_targets: Record<MealSlot, number> | null;
   weeks_to_goal: number | null;
+  tdee_adjust_kcal: number;
 }
 export interface WeightPoint { logged_on: string; weight_kg: number }
+
+// ---- Weight-loss journey ------------------------------------------------
+export interface JourneyPoint { day: string; kg: number; assumed: boolean }
+export interface JourneyMeasurement {
+  ready: boolean;
+  burn: number | null;
+  avg_intake: number | null;
+  kg_per_week: number | null;
+  weighins: number;
+  logged_days: number;
+  span_days: number;
+  window_start: string;
+  window_end: string;
+  needs_weighins: number;
+  needs_logged_days: number;
+  needs_span_days: number;
+}
+export interface JourneyMilestone {
+  kg: number;
+  plan_date: string | null;
+  projected_date: string | null;
+  reached_on: string | null;
+}
+export interface JourneyCheckin {
+  week_start: string;
+  week_end: string;
+  trend_change_kg: number | null;
+  plan_change_kg: number;
+  avg_intake: number | null;
+  logged_days: number;
+  measured_burn: number | null;
+  formula_burn: number;
+  current_adjust: number;
+  suggested_adjust: number | null;
+  current_target_kcal: number | null;
+  suggested_target_kcal: number | null;
+}
+export interface Journey {
+  start: JourneyPoint | null;
+  goal_kg: number | null;
+  pace_kg_week: number;
+  trend_now_kg: number | null;
+  formula_burn: number | null;
+  calibrated_burn: number | null;
+  tdee_adjust_kcal: number;
+  target_kcal: number | null;
+  measurement: JourneyMeasurement | null;
+  plan: JourneyPoint[];
+  expected: JourneyPoint[];
+  projection: JourneyPoint[];
+  weights: JourneyPoint[];
+  trend: JourneyPoint[];
+  milestones: JourneyMilestone[];
+  plan_goal_date: string | null;
+  projected_goal_date: string | null;
+  checkin: JourneyCheckin | null;
+}
+
+export async function fetchJourney(): Promise<Journey> {
+  return json(await authFetch("/tracking/journey"));
+}
+
+export async function acceptCheckin(): Promise<BodyProfileOut> {
+  return json(await authFetch("/tracking/checkin/accept", { method: "POST" }));
+}
+
+export async function dismissCheckin(): Promise<void> {
+  const res = await authFetch("/tracking/checkin/dismiss", { method: "POST" });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+}
+
+export async function setCalibration(tdee_adjust_kcal: number): Promise<BodyProfileOut> {
+  return json(await authFetch("/tracking/calibration", {
+    method: "PUT",
+    body: JSON.stringify({ tdee_adjust_kcal }),
+  }));
+}
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {

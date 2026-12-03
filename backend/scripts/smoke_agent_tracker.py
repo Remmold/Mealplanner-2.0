@@ -110,6 +110,23 @@ async def run(user_id: str) -> None:
         check(f"daily target {target}" in await t.get_goal(ctx), "goal unchanged after re-save")
         check("kcal per day" in await t.get_food_week(ctx, DAY, DAY), "get_food_week works")
 
+        journey = await t.get_journey(ctx)
+        check(journey.startswith(("Start ", "No weigh-ins")), f"get_journey answers: {journey.splitlines()[0]}")
+        original_adjust = int(re.search(r"burn_calibration_kcal=([+-]\d+)", goal).group(1))
+        try:
+            await apply(await t.propose_set_calibration(ctx, original_adjust + 100), "calibration +100")
+            calibrated = await t.get_goal(ctx)
+            new_target = int(re.search(r"daily target (\d+)", calibrated).group(1))
+            check(new_target == int(target) + 100,
+                  f"a +100 kcal burn calibration raises the target by 100 ({target} → {new_target})")
+        finally:
+            await apply(await t.propose_set_calibration(ctx, original_adjust), "restore the calibration")
+        check(f"daily target {target}" in await t.get_goal(ctx), "target back to where it was")
+        for name, fn in (("accept", t.propose_accept_checkin), ("dismiss", t.propose_dismiss_checkin)):
+            res = await fn(ctx)
+            check(isinstance(res, (Proposal, str)), f"propose_{name}_checkin answers (not applied): "
+                  f"{res.summary if isinstance(res, Proposal) else res}")
+
         for i in ids:
             await apply(await t.propose_delete_food_entry(ctx, i), f"remove entry {i[:8]}")
         check("entry_id=" not in await t.get_food_day(ctx, DAY), "the test day is empty again")

@@ -24,7 +24,10 @@ from api.food_catalog import (
     food_from_row, merge_hits, recent_hits, search_catalogue, store_food, valid_barcode,
 )
 from api.food_parse import FoodDraft, Slot, parse_food
-from api.nutrition_targets import Activity, Sex, compute_targets, meal_targets, weeks_to_goal
+from api import journey as jy
+from api.nutrition_targets import (
+    ACTIVITY_FACTOR, Activity, Sex, bmr_mifflin, compute_targets, meal_targets, weeks_to_goal,
+)
 from api.servings import Food, Totals, grams_for, sum_totals, totals_for
 
 router = APIRouter(prefix="/tracking", tags=["tracking"])
@@ -60,6 +63,9 @@ class BodyProfileOut(BodyProfileIn):
     targets: TargetsOut | None = None
     meal_targets: dict[str, int] | None = None
     weeks_to_goal: float | None = None
+    # kcal/day added to the formula's burn from the user's own data (accepted
+    # weekly check-ins); not part of BodyProfileIn so saving the form keeps it.
+    tdee_adjust_kcal: int = 0
 
 
 class ProfilePreviewIn(BodyProfileIn):
@@ -148,11 +154,18 @@ async def _latest_weight(conn, on_or_before: date) -> float | None:
 
 
 async def _load_profile(conn, on: date) -> BodyProfileOut:
+    prof, adjust = await _profile_row(conn)
+    return _with_targets(prof, await _latest_weight(conn, on), on, adjust)
+
+
+async def _profile_row(conn) -> tuple[BodyProfileIn, int]:
     row = await conn.fetchrow(
         "SELECT sex, birth_year, height_cm, activity, goal_weight_kg, weekly_loss_kg, "
-        "kcal_target_override FROM hearth.body_profiles WHERE user_id = auth.uid()"
+        "kcal_target_override, tdee_adjust_kcal FROM hearth.body_profiles WHERE user_id = auth.uid()"
     )
-    prof = BodyProfileIn() if row is None else BodyProfileIn(
+    if row is None:
+        return BodyProfileIn(), 0
+    return BodyProfileIn(
         sex=row["sex"],
         birth_year=row["birth_year"],
         height_cm=float(row["height_cm"]) if row["height_cm"] is not None else None,
@@ -160,16 +173,17 @@ async def _load_profile(conn, on: date) -> BodyProfileOut:
         goal_weight_kg=float(row["goal_weight_kg"]) if row["goal_weight_kg"] is not None else None,
         weekly_loss_kg=float(row["weekly_loss_kg"]),
         kcal_target_override=row["kcal_target_override"],
-    )
-    return _with_targets(prof, await _latest_weight(conn, on), on)
+    ), int(row["tdee_adjust_kcal"])
 
 
-def _with_targets(prof: BodyProfileIn, weight: float | None, on: date) -> BodyProfileOut:
+def _with_targets(
+    prof: BodyProfileIn, weight: float | None, on: date, tdee_adjust: int = 0,
+) -> BodyProfileOut:
     """Targets are never stored: every read recomputes them from the profile,
-    the latest weigh-in on or before `on` and the age that year, so they follow
-    each new weight and each settings change (and the preview uses the same
-    path, so the form can't disagree with Today)."""
-    out = BodyProfileOut(**prof.model_dump(), current_weight_kg=weight)
+    the latest weigh-in on or before `on`, the age that year and the calibration
+    from accepted check-ins, so they follow each new weight and each settings
+    change (and the preview uses the same path, so the form can't disagree with Today)."""
+    out = BodyProfileOut(**prof.model_dump(), current_weight_kg=weight, tdee_adjust_kcal=tdee_adjust)
     if prof.sex and prof.birth_year and prof.height_cm and weight:
         t = compute_targets(
             sex=prof.sex,
@@ -180,6 +194,7 @@ def _with_targets(prof: BodyProfileIn, weight: float | None, on: date) -> BodyPr
             weekly_loss_kg=prof.weekly_loss_kg,
             kcal_override=prof.kcal_target_override,
             goal_weight_kg=prof.goal_weight_kg,
+            tdee_adjust=tdee_adjust,
         )
         out.targets = TargetsOut(**t.__dict__)
         out.meal_targets = meal_targets(t.kcal)
@@ -230,7 +245,9 @@ async def preview_body_profile(
     """What the targets would be with these values — nothing is saved. Feeds
     the goal form's live calculator."""
     prof = BodyProfileIn(**body.model_dump(exclude={"current_weight_kg"}))
-    return _with_targets(prof, body.current_weight_kg, date.today())
+    async with user_tx(user) as conn:
+        _, adjust = await _profile_row(conn)
+    return _with_targets(prof, body.current_weight_kg, date.today(), adjust)
 
 
 @router.put("/profile", response_model=BodyProfileOut)
@@ -521,3 +538,215 @@ async def create_custom_food(body: CustomFoodIn, user: CurrentUser = Depends(get
     async with service_tx() as conn:
         row = await store_food(conn, "custom", custom_row(body), created_by=user.user_id)
     return catalogue_hit(food_from_row(row))
+
+
+# ----------------------------------------------------------------------------
+# Journey: plan / expected / trend lines, measured burn, milestones, check-in
+# ----------------------------------------------------------------------------
+
+
+class PointOut(BaseModel):
+    day: str
+    kg: float
+    assumed: bool = False
+
+
+class MeasurementOut(BaseModel):
+    ready: bool
+    burn: int | None
+    avg_intake: int | None
+    kg_per_week: float | None
+    weighins: int
+    logged_days: int
+    span_days: int
+    window_start: str
+    window_end: str
+    needs_weighins: int = jy.MIN_WEIGHINS
+    needs_logged_days: int = jy.MIN_LOGGED_DAYS
+    needs_span_days: int = jy.MIN_SPAN_DAYS
+
+
+class MilestoneOut(BaseModel):
+    kg: float
+    plan_date: str | None
+    projected_date: str | None
+    reached_on: str | None
+
+
+class CheckinOut(BaseModel):
+    week_start: str
+    week_end: str
+    trend_change_kg: float | None
+    plan_change_kg: float
+    avg_intake: int | None
+    logged_days: int
+    measured_burn: int | None
+    formula_burn: int
+    current_adjust: int
+    suggested_adjust: int | None
+    current_target_kcal: int | None
+    suggested_target_kcal: int | None
+
+
+class JourneyOut(BaseModel):
+    start: PointOut | None
+    goal_kg: float | None
+    pace_kg_week: float
+    trend_now_kg: float | None
+    formula_burn: int | None
+    calibrated_burn: int | None
+    tdee_adjust_kcal: int
+    target_kcal: int | None
+    measurement: MeasurementOut | None
+    plan: list[PointOut]
+    expected: list[PointOut]
+    projection: list[PointOut]
+    weights: list[PointOut]
+    trend: list[PointOut]
+    milestones: list[MilestoneOut]
+    plan_goal_date: str | None
+    projected_goal_date: str | None
+    checkin: CheckinOut | None
+
+
+class CalibrationIn(BaseModel):
+    tdee_adjust_kcal: int = Field(ge=-1500, le=1500)
+
+
+def _pt(p: jy.Point) -> PointOut:
+    return PointOut(day=p.day.isoformat(), kg=p.kg, assumed=p.assumed)
+
+
+def _iso(d: date | None) -> str | None:
+    return d.isoformat() if d else None
+
+
+async def _journey(conn, today: date) -> JourneyOut:
+    prof, adjust = await _profile_row(conn)
+    handled = await conn.fetchval(
+        "SELECT checkin_handled_week FROM hearth.body_profiles WHERE user_id = auth.uid()")
+    wrows = await conn.fetch("SELECT logged_on, weight_kg FROM hearth.weight_log ORDER BY logged_on")
+    weights = [jy.Point(r["logged_on"], float(r["weight_kg"])) for r in wrows]
+    irows = await conn.fetch("SELECT eaten_on, sum(kcal) AS kcal FROM hearth.food_log GROUP BY eaten_on")
+    intake = {r["eaten_on"]: float(r["kcal"]) for r in irows}
+
+    out = JourneyOut(
+        start=None, goal_kg=prof.goal_weight_kg, pace_kg_week=prof.weekly_loss_kg,
+        trend_now_kg=None, formula_burn=None, calibrated_burn=None, tdee_adjust_kcal=adjust,
+        target_kcal=None, measurement=None, plan=[], expected=[], projection=[], weights=[],
+        trend=[], milestones=[], plan_goal_date=None, projected_goal_date=None, checkin=None,
+    )
+    if not weights:
+        return out
+    start = weights[0]
+    trend = jy.trend_line(weights)
+    now_kg = trend[-1].kg
+    m = jy.measure_burn(weights, intake, today, start.day)
+    out.start, out.trend_now_kg = _pt(start), now_kg
+    out.weights, out.trend = [_pt(p) for p in weights], [_pt(p) for p in trend]
+    out.measurement = MeasurementOut(
+        ready=m.ready, burn=m.burn, avg_intake=m.avg_intake, kg_per_week=m.kg_per_week,
+        weighins=m.weighins, logged_days=m.logged_days, span_days=m.span_days,
+        window_start=m.window_start.isoformat(), window_end=m.window_end.isoformat(),
+    )
+    plan = jy.plan_line(start, prof.goal_weight_kg, prof.weekly_loss_kg, today + timedelta(weeks=520))
+    out.plan = [_pt(p) for p in plan]
+    if prof.goal_weight_kg is not None and plan[-1].kg <= prof.goal_weight_kg:
+        out.plan_goal_date = plan[-1].day.isoformat()
+    out.milestones = [
+        MilestoneOut(kg=x.kg, plan_date=_iso(x.plan_date), projected_date=_iso(x.projected_date),
+                     reached_on=_iso(x.reached_on))
+        for x in jy.milestones(start, prof.goal_weight_kg, prof.weekly_loss_kg, trend, today)
+    ]
+    if not (prof.sex and prof.birth_year and prof.height_cm):
+        return out
+
+    sex, height, age = prof.sex, prof.height_cm, today.year - prof.birth_year
+
+    def formula(w: float) -> float:
+        return bmr_mifflin(sex, w, height, age) * ACTIVITY_FACTOR[prof.activity]
+
+    def target_with(w: float, adj: int) -> int:
+        return compute_targets(
+            sex=sex, weight_kg=w, height_cm=height, age=age, activity=prof.activity,
+            weekly_loss_kg=prof.weekly_loss_kg, kcal_override=prof.kcal_target_override,
+            goal_weight_kg=prof.goal_weight_kg, tdee_adjust=adj,
+        ).kcal
+
+    def burn(w: float) -> float:
+        return formula(w) + adjust
+
+    def target(w: float) -> float:
+        return target_with(w, adjust)
+
+    expected = jy.expected_line(start, today, intake, burn, target)
+    projection = jy.project_to_goal(expected[-1], prof.goal_weight_kg, burn, target)
+    out.expected, out.projection = [_pt(p) for p in expected], [_pt(p) for p in projection]
+    if prof.goal_weight_kg is not None and projection[-1].kg <= prof.goal_weight_kg:
+        out.projected_goal_date = projection[-1].day.isoformat()
+    out.formula_burn, out.calibrated_burn = round(formula(now_kg)), round(burn(now_kg))
+    out.target_kcal = target_with(now_kg, adjust)
+
+    c = jy.weekly_checkin(today, trend, weights, intake, start.day, prof.weekly_loss_kg,
+                          formula_burn=formula(now_kg), current_adjust=adjust)
+    if c is not None and c.week_start != handled:
+        out.checkin = CheckinOut(
+            week_start=c.week_start.isoformat(), week_end=c.week_end.isoformat(),
+            trend_change_kg=c.trend_change_kg, plan_change_kg=c.plan_change_kg,
+            avg_intake=c.avg_intake, logged_days=c.logged_days,
+            measured_burn=c.measurement.burn, formula_burn=round(formula(now_kg)),
+            current_adjust=adjust, suggested_adjust=c.suggested_adjust,
+            current_target_kcal=out.target_kcal,
+            suggested_target_kcal=(target_with(now_kg, c.suggested_adjust)
+                                   if c.suggested_adjust is not None else None),
+        )
+    return out
+
+
+@router.get("/journey", response_model=JourneyOut)
+async def get_journey(user: CurrentUser = Depends(get_current_user)):
+    """The whole weight-loss journey: plan, expected (from logged intake) and
+    projected weight, weigh-ins + trend, measured burn, milestones and the open
+    weekly check-in."""
+    async with user_tx(user) as conn:
+        return await _journey(conn, date.today())
+
+
+@router.post("/checkin/accept", response_model=BodyProfileOut)
+async def accept_checkin(user: CurrentUser = Depends(get_current_user)):
+    """Use the check-in's suggested calibration and close this week's check-in."""
+    async with user_tx(user) as conn:
+        j = await _journey(conn, date.today())
+        if j.checkin is None or j.checkin.suggested_adjust is None:
+            raise HTTPException(409, "There is no check-in suggestion to accept.")
+        await conn.execute(
+            "UPDATE hearth.body_profiles SET tdee_adjust_kcal = $1, checkin_handled_week = $2 "
+            "WHERE user_id = auth.uid()",
+            j.checkin.suggested_adjust, date.fromisoformat(j.checkin.week_start),
+        )
+        return await _load_profile(conn, date.today())
+
+
+@router.post("/checkin/dismiss", status_code=204)
+async def dismiss_checkin(user: CurrentUser = Depends(get_current_user)):
+    """Close this week's check-in without changing anything."""
+    async with user_tx(user) as conn:
+        j = await _journey(conn, date.today())
+        if j.checkin is not None:
+            await conn.execute(
+                "UPDATE hearth.body_profiles SET checkin_handled_week = $1 WHERE user_id = auth.uid()",
+                date.fromisoformat(j.checkin.week_start),
+            )
+
+
+@router.put("/calibration", response_model=BodyProfileOut)
+async def put_calibration(body: CalibrationIn, user: CurrentUser = Depends(get_current_user)):
+    """Set the burn calibration directly (0 = back to the plain formula)."""
+    async with user_tx(user) as conn:
+        res = await conn.execute(
+            "UPDATE hearth.body_profiles SET tdee_adjust_kcal = $1 WHERE user_id = auth.uid()",
+            body.tdee_adjust_kcal,
+        )
+        if res.endswith(" 0"):
+            raise HTTPException(409, "Set up your goal first.")
+        return await _load_profile(conn, date.today())

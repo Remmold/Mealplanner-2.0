@@ -32,6 +32,12 @@
   --danger:       #b33a2e;
   --danger-soft:  #f7e0dc;
 
+  /* Chart series (journey). Passed the dataviz validator on --paper:
+     expected vs actual CVD ΔE 19, normal 26; plan is a neutral dashed reference. */
+  --chart-plan:     #8a7a64;
+  --chart-expected: #2f7fc1;
+  --chart-actual:   #c8633e;
+
   /* Typography */
   --font-serif: "Fraunces", "Georgia", "Times New Roman", serif;
   --font-sans:  "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -2975,3 +2981,27 @@ input[type="checkbox"] {
     padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Journey: weight chart, stats, milestones
+   --------------------------------------------------------------------------- */
+.journey-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: var(--space-3); }
+.journey-chart { position: relative; }
+.journey-svg { width: 100%; height: auto; display: block; overflow: visible; touch-action: pan-y; }
+.chart-grid { stroke: var(--cream-3); stroke-width: 1; }
+.chart-ref { stroke: var(--line-strong); stroke-width: 1; }
+.chart-crosshair { stroke: var(--taupe-3); stroke-width: 1; }
+.chart-tick { font-size: 11px; fill: var(--taupe-2); font-family: var(--font-sans); }
+.chart-label { font-size: 12px; font-weight: 600; fill: var(--taupe); font-family: var(--font-sans); }
+.series-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.series-plan { stroke: var(--chart-plan); stroke-dasharray: 6 4; }
+.series-expected { stroke: var(--chart-expected); }
+.series-assumed { stroke-dasharray: 2 4; }
+.series-ahead { opacity: 0.6; }
+.series-actual { stroke: var(--chart-actual); }
+.series-dot { fill: var(--chart-actual); stroke: var(--paper); stroke-width: 2; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); font-size: 12px; color: var(--taupe); }
+.legend-item { display: inline-flex; align-items: center; gap: var(--space-2); }
+.legend-key { width: 24px; height: 8px; overflow: visible; }
+.journey-tooltip { top: var(--space-2); transform: translateX(-50%); white-space: nowrap; }
+.milestone-done { color: var(--sage); }

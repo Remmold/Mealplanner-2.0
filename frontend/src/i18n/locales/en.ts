@@ -20,6 +20,7 @@ import { tourEn } from "../sections/tour";
 import { dateRangeEn } from "../sections/dateRange";
 import { connectorEn } from "../sections/connector";
 import { todayEn } from "../sections/today";
+import { journeyEn } from "../sections/journey";
 
 export const en = {
   common: {
@@ -45,6 +46,7 @@ export const en = {
 
   nav: {
     today: "Today",
+    journey: "Journey",
     plan: "Meal Plan",
     recipes: "Recipes",
     explore: "Explore",
@@ -150,6 +152,7 @@ export const en = {
   dateRange: dateRangeEn,
   connector: connectorEn,
   today: todayEn,
+  journey: journeyEn,
 };
 
 export default en;
