@@ -342,3 +342,28 @@ async def foods_by_ids(conn, ids: list[int]) -> dict[int, Food]:
         f"SELECT id, {_FOOD_COLS} FROM hearth.foods WHERE id = ANY($1::bigint[])", ids
     )
     return {r["id"]: food_from_row(r) for r in rows}
+
+
+async def resolve_food_key(conn, key: str) -> Food | None:
+    """A food key as search/recents/favourites/barcode hand it out, back to the
+    food: catalogue keys from hearth.foods, anything else (AI estimates the user
+    logged before) from their own log or favourites. `conn` is a user_tx."""
+    source, _, source_id = key.partition(":")
+    if source in ("slv", "off", "custom") and source_id:
+        row = await conn.fetchrow(
+            f"SELECT {_FOOD_COLS} FROM hearth.foods WHERE source = $1 AND source_id = $2",
+            source, source_id,
+        )
+        if row is not None:
+            return food_from_row(row)
+    snap = await conn.fetchval(
+        """
+        SELECT food FROM (
+            SELECT food, created_at FROM hearth.food_log WHERE food->>'key' = $1
+            UNION ALL
+            SELECT food, created_at FROM hearth.food_favorites WHERE food_key = $1
+        ) s ORDER BY created_at DESC LIMIT 1
+        """,
+        key,
+    )
+    return Food(**snap) if snap else None

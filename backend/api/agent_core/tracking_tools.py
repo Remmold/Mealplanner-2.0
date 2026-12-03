@@ -1,0 +1,677 @@
+"""Calorie-tracker tools for the shared agent core: everything the tracker UI
+can do, as reads plus propose_* writes, so the in-app chat and the MCP server
+(Claude Code etc.) can log food, weights and goals on the user's behalf.
+
+Writes only PROPOSE (return a Proposal); on approval the executors at the bottom
+call the very same tracker endpoint functions the app's UI calls, so the two
+paths can't drift apart. The food log is per user (RLS user_id = auth.uid()),
+so everything runs as `ctx.user`.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from fastapi import HTTPException
+from pydantic import BaseModel, Field, ValidationError
+
+from api import tracking as tr
+from api.agent_core.context import Proposal, ToolContext
+from api.auth import CurrentUser
+from api.db import user_tx
+from api.food_catalog import CustomFoodIn, FoodHit, resolve_food_key, valid_barcode
+from api.food_parse import ParsedItem, ground_items
+from api.servings import UNITS, Food, grams_for, totals_for
+
+SLOTS = ("breakfast", "lunch", "dinner", "snack")
+_SLOT_NAMES = {
+    "breakfast": ("Breakfast", "Frukost"),
+    "lunch": ("Lunch", "Lunch"),
+    "dinner": ("Dinner", "Middag"),
+    "snack": ("Snacks", "Mellanmål"),
+}
+
+
+class FoodLogItem(BaseModel):
+    """One food to log. Either `food_key` (from search_foods, get_recent_foods,
+    get_favorite_foods or lookup_barcode) plus amount + one of that food's units,
+    or — for something not in the database — `name` plus your own estimate:
+    unit, grams_per_unit and the per-100 g values."""
+
+    food_key: str | None = None
+    name: str | None = None
+    amount: float = Field(gt=0, le=10000)
+    unit: str = "g"
+    grams_per_unit: float | None = Field(None, gt=0)
+    kcal_per_100g: float | None = Field(None, ge=0, le=950)
+    protein_per_100g: float | None = Field(None, ge=0, le=100)
+    carbs_per_100g: float | None = Field(None, ge=0, le=100)
+    fat_per_100g: float | None = Field(None, ge=0, le=100)
+
+
+# ---------------------------------------------------------------------------
+# Formatting
+# ---------------------------------------------------------------------------
+
+
+def _sv(ctx: ToolContext) -> bool:
+    return (getattr(ctx, "locale", "en") or "en").lower().startswith("sv")
+
+
+def _msg(ctx: ToolContext, en: str, sv: str) -> str:
+    return sv if _sv(ctx) else en
+
+
+def _slot(ctx: ToolContext, slot: str) -> str:
+    en, sv = _SLOT_NAMES[slot]
+    return sv if _sv(ctx) else en
+
+
+def _n(x: float) -> str:
+    return f"{x:g}" if abs(x) < 1000 else f"{round(x):,}".replace(",", " ")
+
+
+def _unit_label(food: Food, unit: str, sv: bool) -> str:
+    for s in food.servings:
+        if s.unit == unit:
+            return s.label_sv if sv else s.label_en
+    return unit
+
+
+def _portion(food: Food, amount: float, unit: str, sv: bool) -> str:
+    grams = grams_for(food, amount, unit)
+    label = _unit_label(food, unit, sv)
+    return f"{_n(amount)} {label}" + ("" if unit == "g" else f" ({_n(grams)} g)")
+
+
+def _food_line(food: Food, sv: bool) -> str:
+    p = food.per100
+    units = ", ".join(f"{s.unit} {_n(s.grams)} g" for s in food.servings if s.unit != "g")
+    brand = f" ({food.brand})" if food.brand else ""
+    est = " [estimate]" if food.estimated else ""
+    return (
+        f"food_key={food.key} | {food.name}{brand}{est} | {_n(p.kcal)} kcal, "
+        f"P {_n(p.protein_g)} / C {_n(p.carbs_g)} / F {_n(p.fat_g)} g per 100 g | "
+        f"units: {units + ', g' if units else 'g'}"
+    )
+
+
+def _hit_line(h: FoodHit, sv: bool) -> str:
+    kcal = totals_for(h.food, grams_for(h.food, h.amount, h.unit)).kcal
+    flags = "".join([" | recently logged" if h.recent else "", " | favourite" if h.favorite else ""])
+    return (
+        f"{_food_line(h.food, sv)} | suggested: {_portion(h.food, h.amount, h.unit, sv)} "
+        f"= {round(kcal)} kcal{flags}"
+    )
+
+
+def _entry_line(e: tr.EntryOut, sv: bool) -> str:
+    if e.food and e.amount is not None and e.unit:
+        what = f"{e.food.name} | {_portion(e.food, e.amount, e.unit, sv)}"
+    else:
+        what = f"{e.title} | quick add"
+    return f"entry_id={e.id} | {what} | {round(e.totals.kcal)} kcal"
+
+
+def _parse_day(value: str) -> date:
+    return date.fromisoformat(value) if value else date.today()
+
+
+def _error(e: Exception) -> str:
+    if isinstance(e, HTTPException):
+        return str(e.detail)
+    if isinstance(e, ValidationError):
+        return "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
+    return str(e)
+
+
+# ---------------------------------------------------------------------------
+# READ tools
+# ---------------------------------------------------------------------------
+
+
+async def get_food_day(ctx: ToolContext, day: str = "") -> str:
+    """Read one day's food log (default today; `day` = YYYY-MM-DD): daily kcal target,
+    eaten and left, protein/carbs/fat against their targets, each meal's kcal budget,
+    and every logged food with its entry_id (needed to change or remove it)."""
+    try:
+        out: tr.DayOut = await tr.get_day(_parse_day(day), ctx.user)
+    except Exception as e:  # noqa: BLE001 — surfaced to the agent
+        return f"Error: {_error(e)}"
+    sv = _sv(ctx)
+    t, tot = out.targets, out.totals
+    lines = [f"Day {out.date}"]
+    if t:
+        lines.append(
+            f"Target {t.kcal} kcal · eaten {round(tot.kcal)} · left {t.kcal - round(tot.kcal)} · "
+            f"protein {round(tot.protein_g)}/{t.protein_g} g · carbs {round(tot.carbs_g)}/{t.carbs_g} g · "
+            f"fat {round(tot.fat_g)}/{t.fat_g} g"
+        )
+    else:
+        lines.append(f"Eaten {round(tot.kcal)} kcal (no goal set — see get_goal).")
+    for slot in SLOTS:
+        entries = [e for e in out.entries if e.slot == slot]
+        kcal = round(sum(e.totals.kcal for e in entries))
+        budget = f" / {out.meal_targets[slot]}" if out.meal_targets else ""
+        lines.append(f"{_slot(ctx, slot)} ({slot}): {kcal}{budget} kcal")
+        lines += [f"  - {_entry_line(e, sv)}" for e in entries]
+    return "\n".join(lines)
+
+
+async def get_food_week(ctx: ToolContext, start_date: str = "", end_date: str = "") -> str:
+    """kcal eaten per day over a date range (default the last 7 days ending today),
+    with the daily target, like the app's week strip. Days without food are listed
+    as 0."""
+    try:
+        end = _parse_day(end_date)
+        start = date.fromisoformat(start_date) if start_date else end - timedelta(days=6)
+        per_day = await tr.get_days(start, end, ctx.user)
+        prof = await tr.get_body_profile(ctx.user)
+    except Exception as e:  # noqa: BLE001
+        return f"Error: {_error(e)}"
+    target = f" (target {prof.targets.kcal} kcal/day)" if prof.targets else ""
+    lines = [f"kcal per day {start.isoformat()} – {end.isoformat()}{target}:"]
+    d = start
+    while d <= end:
+        lines.append(f"  {d.isoformat()} {d.strftime('%a')}: {round(per_day.get(d.isoformat(), 0))} kcal")
+        d += timedelta(days=1)
+    return "\n".join(lines)
+
+
+async def search_foods(ctx: ToolContext, query: str) -> str:
+    """Search foods the way the app's search box does: the user's own logged foods
+    first, then the Swedish food database (Livsmedelsverket, everyday Swedish names
+    work best: 'ägg', 'knäckebröd', 'mellanmjölk'), plus scanned and hand-entered
+    products. Each hit has a food_key, nutrition per 100 g, its household units with
+    grams (st, skiva, dl, msk, portion, förpackning …) and a suggested portion. Log
+    with propose_log_foods using the food_key, an amount and one of the listed units."""
+    try:
+        hits = await tr.search_foods(query, "sv", ctx.user)
+    except Exception as e:  # noqa: BLE001
+        return f"Error: {_error(e)}"
+    if not hits:
+        return (f"No foods found for '{query}'. Try a shorter everyday word, look up a "
+                "barcode, or log it as an estimated food (name + per-100 g values).")
+    return "\n".join(_hit_line(h, _sv(ctx)) for h in hits[:15])
+
+
+async def get_recent_foods(ctx: ToolContext) -> str:
+    """The user's recently logged foods, newest first, each with the portion they
+    used last time (the app's 'Senaste' tab). Good for re-logging usual meals."""
+    hits = await tr.recent_foods(ctx.user)
+    if not hits:
+        return "Nothing logged yet."
+    return "\n".join(_hit_line(h, _sv(ctx)) for h in hits)
+
+
+async def get_favorite_foods(ctx: ToolContext) -> str:
+    """The user's favourite foods with their saved portion (the app's 'Favoriter' tab)."""
+    hits = await tr.list_favorites(ctx.user)
+    if not hits:
+        return "No favourites yet."
+    return "\n".join(_hit_line(h, _sv(ctx)) for h in hits)
+
+
+async def lookup_barcode(ctx: ToolContext, barcode: str) -> str:
+    """Look up a product by its EAN/UPC barcode digits, like scanning it in the app:
+    the user's hand-entered products first, then Open Food Facts. Returns the
+    product as a food_key line, or says it isn't found (then offer
+    propose_create_product with the label values, or log an estimate)."""
+    try:
+        hit = await tr.barcode_lookup(barcode.strip(), ctx.user)
+    except HTTPException as e:
+        if e.status_code == 404:
+            return (f"Product {barcode} isn't in Open Food Facts. Ask for the label values "
+                    "(kcal/protein/carbs/fat per 100 g, package size) and use "
+                    "propose_create_product, or log it as an estimated food.")
+        return f"Error: {_error(e)}"
+    return _hit_line(hit, _sv(ctx))
+
+
+async def get_goal(ctx: ToolContext) -> str:
+    """The user's goal and the daily targets it gives: sex, birth year, height,
+    latest weight, activity, goal weight, weekly pace, any fixed kcal target, then
+    BMR, maintenance, daily kcal target, protein/carbs/fat, the four meal budgets
+    and weeks to the goal. Targets are recalculated from the latest weigh-in."""
+    p = await tr.get_body_profile(ctx.user)
+    lines = [
+        f"sex={p.sex} birth_year={p.birth_year} height_cm={p.height_cm} "
+        f"latest_weight_kg={p.current_weight_kg} activity={p.activity} "
+        f"goal_weight_kg={p.goal_weight_kg} weekly_loss_kg={p.weekly_loss_kg} "
+        f"kcal_target_override={p.kcal_target_override}"
+    ]
+    if p.targets:
+        t = p.targets
+        lines.append(
+            f"BMR {t.bmr} · maintenance {t.tdee} · daily target {t.kcal} kcal"
+            f"{' (raised to a safe minimum)' if t.floored else ''} · protein {t.protein_g} g · "
+            f"carbs {t.carbs_g} g · fat {t.fat_g} g"
+        )
+        if p.meal_targets:
+            lines.append("Meal budgets: " + ", ".join(f"{s} {p.meal_targets[s]}" for s in SLOTS))
+        if p.weeks_to_goal is not None:
+            lines.append(f"About {round(p.weeks_to_goal)} weeks to the goal weight at this pace.")
+    else:
+        lines.append("No targets yet: sex, birth year, height and a weigh-in are needed.")
+    return "\n".join(lines)
+
+
+async def _merged_profile(ctx: ToolContext, changes: dict) -> tuple[tr.BodyProfileIn, float | None]:
+    cur = await tr.get_body_profile(ctx.user)
+    base = tr.BodyProfileIn(**cur.model_dump(include=set(tr.BodyProfileIn.model_fields))).model_dump()
+    weight = changes.pop("weight_kg", None)
+    if changes.pop("clear_kcal_override", False):
+        base["kcal_target_override"] = None
+    base.update({k: v for k, v in changes.items() if v is not None})
+    return tr.BodyProfileIn(**base), weight if weight is not None else cur.current_weight_kg
+
+
+async def preview_goal(
+    ctx: ToolContext,
+    sex: str | None = None,
+    birth_year: int | None = None,
+    height_cm: float | None = None,
+    weight_kg: float | None = None,
+    activity: str | None = None,
+    goal_weight_kg: float | None = None,
+    weekly_loss_kg: float | None = None,
+    kcal_target_override: int | None = None,
+    clear_kcal_override: bool = False,
+) -> str:
+    """The app's goal calculator: what the daily targets WOULD be if these values
+    changed (omitted values keep the user's current ones). Saves nothing. activity is
+    sedentary|light|moderate|active|very_active; weekly_loss_kg 0–1."""
+    try:
+        prof, weight = await _merged_profile(ctx, dict(
+            sex=sex, birth_year=birth_year, height_cm=height_cm, weight_kg=weight_kg,
+            activity=activity, goal_weight_kg=goal_weight_kg, weekly_loss_kg=weekly_loss_kg,
+            kcal_target_override=kcal_target_override, clear_kcal_override=clear_kcal_override,
+        ))
+        out = await tr.preview_body_profile(
+            tr.ProfilePreviewIn(**prof.model_dump(), current_weight_kg=weight), ctx.user)
+    except Exception as e:  # noqa: BLE001
+        return f"Error: {_error(e)}"
+    if not out.targets:
+        return "Not enough values for a target: sex, birth year, height and weight are needed."
+    t = out.targets
+    weeks = f" · about {round(out.weeks_to_goal)} weeks to the goal" if out.weeks_to_goal else ""
+    return (f"Would be: maintenance {t.tdee} · daily target {t.kcal} kcal · protein {t.protein_g} g · "
+            f"carbs {t.carbs_g} g · fat {t.fat_g} g{weeks}. Nothing saved.")
+
+
+async def get_weights(ctx: ToolContext, days: int = 90) -> str:
+    """The user's weigh-ins over the last `days` days (default 90), oldest first."""
+    rows = await tr.list_weight(max(1, min(days, 730)), ctx.user)
+    if not rows:
+        return "No weigh-ins in that period."
+    return "\n".join(f"{w.logged_on}: {w.weight_kg:g} kg" for w in rows)
+
+
+# ---------------------------------------------------------------------------
+# WRITE tools — propose only
+# ---------------------------------------------------------------------------
+
+
+def _check_slot(slot: str) -> str | None:
+    return None if slot in SLOTS else f"slot must be one of {', '.join(SLOTS)}."
+
+
+async def _resolve_item(conn, it: FoodLogItem) -> tuple[Food, float, str]:
+    if it.food_key:
+        food = await resolve_food_key(conn, it.food_key)
+        if food is None:
+            raise ValueError(f"Unknown food_key '{it.food_key}' — search for it again.")
+        units = [s.unit for s in food.servings]
+        if it.unit not in units:
+            raise ValueError(f"{food.name} has no unit '{it.unit}'; use one of: {', '.join(units)}.")
+        return food, it.amount, it.unit
+    if not it.name or it.kcal_per_100g is None:
+        raise ValueError("Each item needs a food_key, or a name and kcal_per_100g for an estimate.")
+    if it.unit not in UNITS:
+        raise ValueError(f"unit must be one of: {', '.join(UNITS)}.")
+    gpu = 1.0 if it.unit == "g" else it.grams_per_unit
+    if gpu is None:
+        raise ValueError(f"'{it.name}': grams_per_unit is needed for unit '{it.unit}'.")
+    [draft] = ground_items([ParsedItem(
+        name=it.name, amount=it.amount, unit=it.unit, grams_per_unit=gpu, food_id=None,
+        est_kcal_per_100g=it.kcal_per_100g, est_protein_per_100g=it.protein_per_100g or 0,
+        est_carbs_per_100g=it.carbs_per_100g or 0, est_fat_per_100g=it.fat_per_100g or 0,
+    )], {})
+    return draft.food, draft.amount, draft.unit
+
+
+async def propose_log_foods(
+    ctx: ToolContext, slot: str, items: list[FoodLogItem], day: str = "",
+) -> Proposal | str:
+    """PROPOSE logging foods to a meal (slot = breakfast|lunch|dinner|snack) on `day`
+    (YYYY-MM-DD, default today) — what the app's + button does. Prefer foods from
+    search_foods / get_recent_foods / lookup_barcode (food_key + amount + one of its
+    units, e.g. 2 st, 1 skiva, 2 dl); for something not in the database pass name +
+    unit + grams_per_unit + kcal/protein/carbs/fat per 100 g as an estimate. Split a
+    meal into its foods (bread, butter, cheese). Nothing is saved until approved."""
+    if (bad := _check_slot(slot)) or not items:
+        return bad or "Add at least one item."
+    try:
+        eaten_on = _parse_day(day)
+        async with user_tx(ctx.user) as conn:
+            resolved = [await _resolve_item(conn, it) for it in items]
+    except Exception as e:  # noqa: BLE001
+        return f"Error: {_error(e)}"
+    sv = _sv(ctx)
+    parts, total = [], 0.0
+    for food, amount, unit in resolved:
+        kcal = totals_for(food, grams_for(food, amount, unit)).kcal
+        total += kcal
+        parts.append(f"{_portion(food, amount, unit, sv)} {food.name} ({round(kcal)} kcal)")
+    summary = _msg(
+        ctx,
+        f"Log to {_slot(ctx, slot)} on {eaten_on.isoformat()}: {'; '.join(parts)} — {round(total)} kcal",
+        f"Logga i {_slot(ctx, slot)} {eaten_on.isoformat()}: {'; '.join(parts)} — {round(total)} kcal",
+    )
+    return Proposal(kind="food.log", summary=summary, params={
+        "eaten_on": eaten_on.isoformat(), "slot": slot, "source": "text",
+        "foods": [{"food": f.model_dump(), "amount": a, "unit": u} for f, a, u in resolved],
+    })
+
+
+async def propose_quick_kcal(
+    ctx: ToolContext, slot: str, kcal: float, title: str = "", day: str = "",
+) -> Proposal | str:
+    """PROPOSE a quick kcal entry (just a number and an optional name, no food) to a
+    meal — the app's 'Snabb kcal'. Use only when the user gives a bare number."""
+    if bad := _check_slot(slot):
+        return bad
+    if not 0 < kcal <= 10000:
+        return "kcal must be between 0 and 10000."
+    try:
+        eaten_on = _parse_day(day)
+    except ValueError as e:
+        return f"Error: {e}"
+    name = title.strip() or _msg(ctx, "Quick add", "Snabbregistrering")
+    return Proposal(
+        kind="food.quick",
+        summary=_msg(ctx, f"Quick add {round(kcal)} kcal ({name}) to {_slot(ctx, slot)} on {eaten_on}",
+                     f"Snabbregistrera {round(kcal)} kcal ({name}) i {_slot(ctx, slot)} {eaten_on}"),
+        params={"eaten_on": eaten_on.isoformat(), "slot": slot, "source": "manual",
+                "title": name, "manual": {"kcal": kcal}},
+    )
+
+
+async def _entry(ctx: ToolContext, entry_id: str) -> tr.EntryOut | None:
+    async with user_tx(ctx.user) as conn:
+        row = await conn.fetchrow(
+            f"SELECT {tr._ENTRY_COLS} FROM hearth.food_log WHERE id::text = $1", entry_id)
+    return tr._entry_out(row) if row else None
+
+
+async def propose_update_food_entry(
+    ctx: ToolContext, entry_id: str, amount: float | None = None, unit: str | None = None,
+    slot: str | None = None,
+) -> Proposal | str:
+    """PROPOSE changing a logged food (entry_id from get_food_day): its amount, its
+    unit (one of the food's units) and/or the meal it's in."""
+    e = await _entry(ctx, entry_id)
+    if e is None:
+        return f"No logged food with entry_id {entry_id} — read the day with get_food_day."
+    if slot is not None and (bad := _check_slot(slot)):
+        return bad
+    if e.food is None and (amount is not None or unit is not None):
+        return "That is a quick kcal entry; it can only be moved to another meal or removed."
+    sv = _sv(ctx)
+    new_slot = slot or e.slot
+    if e.food is not None:
+        new_amount = amount if amount is not None else e.amount
+        new_unit = unit or e.unit
+        try:
+            kcal = totals_for(e.food, grams_for(e.food, new_amount, new_unit)).kcal
+        except ValueError as err:
+            return f"Error: {err}"
+        after = f"{_portion(e.food, new_amount, new_unit, sv)} = {round(kcal)} kcal"
+        before = f"{_portion(e.food, e.amount, e.unit, sv)} = {round(e.totals.kcal)} kcal"
+        what = f"{e.food.name}: {before} → {after}"
+    else:
+        what = f"{e.title} ({round(e.totals.kcal)} kcal)"
+    if new_slot != e.slot:
+        what += f", {_slot(ctx, e.slot)} → {_slot(ctx, new_slot)}"
+    return Proposal(
+        kind="food.update",
+        summary=_msg(ctx, f"Change {what}", f"Ändra {what}"),
+        params={"entry_id": entry_id, "amount": amount, "unit": unit, "slot": slot},
+    )
+
+
+async def propose_delete_food_entry(ctx: ToolContext, entry_id: str) -> Proposal | str:
+    """PROPOSE removing a logged food (entry_id from get_food_day)."""
+    e = await _entry(ctx, entry_id)
+    if e is None:
+        return f"No logged food with entry_id {entry_id} — read the day with get_food_day."
+    name = e.food.name if e.food else e.title
+    return Proposal(
+        kind="food.delete",
+        summary=_msg(ctx, f"Remove {name} ({round(e.totals.kcal)} kcal) from {_slot(ctx, e.slot)} on {e.eaten_on}",
+                     f"Ta bort {name} ({round(e.totals.kcal)} kcal) från {_slot(ctx, e.slot)} {e.eaten_on}"),
+        params={"entry_id": entry_id},
+    )
+
+
+async def propose_favorite_food(
+    ctx: ToolContext, food_key: str, amount: float | None = None, unit: str | None = None,
+) -> Proposal | str:
+    """PROPOSE saving a food (food_key) as a favourite with its usual portion
+    (default: its suggested portion)."""
+    async with user_tx(ctx.user) as conn:
+        food = await resolve_food_key(conn, food_key)
+    if food is None:
+        return f"Unknown food_key '{food_key}'."
+    unit = unit or food.default_unit
+    amount = amount or (100 if unit == "g" else 1)
+    if unit not in {s.unit for s in food.servings}:
+        return f"{food.name} has no unit '{unit}'."
+    return Proposal(
+        kind="food.favorite",
+        summary=_msg(ctx, f"Save {food.name} ({_portion(food, amount, unit, False)}) as a favourite",
+                     f"Spara {food.name} ({_portion(food, amount, unit, True)}) som favorit"),
+        params={"food": food.model_dump(), "amount": amount, "unit": unit},
+    )
+
+
+async def propose_unfavorite_food(ctx: ToolContext, food_key: str) -> Proposal | str:
+    """PROPOSE removing a food (food_key) from the favourites."""
+    async with user_tx(ctx.user) as conn:
+        food = await resolve_food_key(conn, food_key)
+    name = food.name if food else food_key
+    return Proposal(
+        kind="food.unfavorite",
+        summary=_msg(ctx, f"Remove {name} from favourites", f"Ta bort {name} från favoriter"),
+        params={"key": food_key},
+    )
+
+
+async def propose_create_product(
+    ctx: ToolContext,
+    name: str,
+    kcal_per_100g: float,
+    protein_per_100g: float = 0,
+    carbs_per_100g: float = 0,
+    fat_per_100g: float = 0,
+    barcode: str = "",
+    brand: str = "",
+    package_size: float | None = None,
+    portion_size: float | None = None,
+    is_drink: bool = False,
+) -> Proposal | str:
+    """PROPOSE adding the user's own product from a package label (the app's 'Lägg
+    till produkten'), e.g. when lookup_barcode found nothing. Values per 100 g (per
+    100 ml for drinks); package_size and portion_size in g (ml). With a barcode, the
+    next scan finds it; it's searchable either way. After it's applied, search for it
+    and log it with propose_log_foods."""
+    try:
+        body = CustomFoodIn(
+            barcode=barcode.strip() or None, name=name, brand=brand.strip() or None,
+            kcal=kcal_per_100g, protein_g=protein_per_100g, carbs_g=carbs_per_100g,
+            fat_g=fat_per_100g, package_g=package_size, serving_g=portion_size, liquid=is_drink,
+        )
+    except ValidationError as e:
+        return f"Error: {_error(e)}"
+    if body.barcode and not valid_barcode(body.barcode):
+        return "barcode must be 8–14 digits."
+    pack = f", package {package_size:g} {'ml' if is_drink else 'g'}" if package_size else ""
+    code = f", barcode {body.barcode}" if body.barcode else ""
+    return Proposal(
+        kind="food.create_product",
+        summary=_msg(ctx, f"Add product {name}: {kcal_per_100g:g} kcal/100 g{pack}{code}",
+                     f"Lägg till produkten {name}: {kcal_per_100g:g} kcal/100 g{pack}{code}"),
+        params=body.model_dump(),
+    )
+
+
+async def propose_log_weight(ctx: ToolContext, weight_kg: float, day: str = "") -> Proposal | str:
+    """PROPOSE logging a weigh-in (kg) for `day` (YYYY-MM-DD, default today). The daily
+    kcal target follows the latest weigh-in."""
+    try:
+        w = tr.WeightIn(logged_on=_parse_day(day), weight_kg=weight_kg)
+    except (ValueError, ValidationError) as e:
+        return f"Error: {_error(e)}"
+    return Proposal(
+        kind="weight.log",
+        summary=_msg(ctx, f"Log weight {weight_kg:g} kg on {w.logged_on}",
+                     f"Logga vikt {weight_kg:g} kg {w.logged_on}"),
+        params={"logged_on": w.logged_on.isoformat(), "weight_kg": weight_kg},
+    )
+
+
+async def propose_delete_weight(ctx: ToolContext, day: str) -> Proposal | str:
+    """PROPOSE removing the weigh-in on `day` (YYYY-MM-DD)."""
+    try:
+        d = date.fromisoformat(day)
+    except ValueError:
+        return "day must be YYYY-MM-DD."
+    return Proposal(
+        kind="weight.delete",
+        summary=_msg(ctx, f"Remove the weigh-in on {d}", f"Ta bort vägningen {d}"),
+        params={"logged_on": d.isoformat()},
+    )
+
+
+async def propose_update_goal(
+    ctx: ToolContext,
+    sex: str | None = None,
+    birth_year: int | None = None,
+    height_cm: float | None = None,
+    weight_kg: float | None = None,
+    activity: str | None = None,
+    goal_weight_kg: float | None = None,
+    weekly_loss_kg: float | None = None,
+    kcal_target_override: int | None = None,
+    clear_kcal_override: bool = False,
+) -> Proposal | str:
+    """PROPOSE changing the goal (the app's 'Ditt mål' form); omitted values stay as
+    they are. weight_kg logs today's weigh-in, like the form's current weight. The
+    summary shows the daily target before → after. Use preview_goal to explore first."""
+    try:
+        cur = await tr.get_body_profile(ctx.user)
+        prof, weight = await _merged_profile(ctx, dict(
+            sex=sex, birth_year=birth_year, height_cm=height_cm, weight_kg=weight_kg,
+            activity=activity, goal_weight_kg=goal_weight_kg, weekly_loss_kg=weekly_loss_kg,
+            kcal_target_override=kcal_target_override, clear_kcal_override=clear_kcal_override,
+        ))
+        after = await tr.preview_body_profile(
+            tr.ProfilePreviewIn(**prof.model_dump(), current_weight_kg=weight), ctx.user)
+    except Exception as e:  # noqa: BLE001
+        return f"Error: {_error(e)}"
+    before_kcal = cur.targets.kcal if cur.targets else None
+    after_kcal = after.targets.kcal if after.targets else None
+    changed = [f"{k} {v}" for k, v in dict(
+        sex=sex, birth_year=birth_year, height_cm=height_cm, weight_kg=weight_kg,
+        activity=activity, goal_weight_kg=goal_weight_kg, weekly_loss_kg=weekly_loss_kg,
+        kcal_target_override=kcal_target_override).items() if v is not None]
+    if clear_kcal_override:
+        changed.append("no fixed kcal target")
+    target = f" — daily target {before_kcal} → {after_kcal} kcal" if after_kcal else ""
+    return Proposal(
+        kind="goal.update",
+        summary=_msg(ctx, f"Update goal: {', '.join(changed) or 'no changes'}{target}",
+                     f"Uppdatera målet: {', '.join(changed) or 'inga ändringar'}{target}"),
+        params={"profile": prof.model_dump(), "weight_kg": weight_kg},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Executors — run on approval; they call the app's own tracker endpoints.
+# ---------------------------------------------------------------------------
+
+
+async def _exec_food_log(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    out = await tr.create_entries(tr.EntryIn(**p), user)
+    kcal = round(sum(e.totals.kcal for e in out))
+    return (f"Logged {len(out)} item(s) to {p['slot']} on {p['eaten_on']} ({kcal} kcal).",
+            {"entry_ids": ",".join(e.id for e in out)})
+
+
+async def _exec_food_update(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    patch = tr.EntryPatch(amount=p.get("amount"), unit=p.get("unit"), slot=p.get("slot"))
+    e = await tr.update_entry(p["entry_id"], patch, user)
+    return f"Updated {e.title}: now {round(e.totals.kcal)} kcal in {e.slot}.", {}
+
+
+async def _exec_food_delete(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    await tr.delete_entry(p["entry_id"], user)
+    return "Removed.", {}
+
+
+async def _exec_food_favorite(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    hit = await tr.put_favorite(tr.FavoriteIn(**p), user)
+    return f"Saved {hit.food.name} as a favourite.", {"food_key": hit.food.key}
+
+
+async def _exec_food_unfavorite(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    await tr.delete_favorite(p["key"], user)
+    return "Removed from favourites.", {}
+
+
+async def _exec_create_product(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    hit = await tr.create_custom_food(CustomFoodIn(**p), user)
+    return (f"Added {hit.food.name} (food_key {hit.food.key}); log it with propose_log_foods.",
+            {"food_key": hit.food.key})
+
+
+async def _exec_weight_log(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    w = await tr.put_weight(tr.WeightIn(**p), user)
+    return f"Logged {w.weight_kg:g} kg on {w.logged_on}.", {}
+
+
+async def _exec_weight_delete(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    await tr.delete_weight(date.fromisoformat(p["logged_on"]), user)
+    return f"Removed the weigh-in on {p['logged_on']}.", {}
+
+
+async def _exec_goal_update(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    if p.get("weight_kg") is not None:
+        await tr.put_weight(tr.WeightIn(logged_on=date.today(), weight_kg=p["weight_kg"]), user)
+    out = await tr.put_body_profile(tr.BodyProfileIn(**p["profile"]), user)
+    target = f" Daily target is now {out.targets.kcal} kcal." if out.targets else ""
+    return f"Goal updated.{target}", {}
+
+
+TRACKER_EXECUTORS = {
+    "food.log": _exec_food_log,
+    "food.quick": _exec_food_log,
+    "food.update": _exec_food_update,
+    "food.delete": _exec_food_delete,
+    "food.favorite": _exec_food_favorite,
+    "food.unfavorite": _exec_food_unfavorite,
+    "food.create_product": _exec_create_product,
+    "weight.log": _exec_weight_log,
+    "weight.delete": _exec_weight_delete,
+    "goal.update": _exec_goal_update,
+}
+
+READ_TOOLS = [
+    get_food_day, get_food_week, search_foods, get_recent_foods, get_favorite_foods,
+    lookup_barcode, get_goal, preview_goal, get_weights,
+]
+WRITE_TOOLS = [
+    propose_log_foods, propose_quick_kcal, propose_update_food_entry, propose_delete_food_entry,
+    propose_favorite_food, propose_unfavorite_food, propose_create_product, propose_log_weight,
+    propose_delete_weight, propose_update_goal,
+]

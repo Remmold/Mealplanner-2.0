@@ -14,6 +14,8 @@ from __future__ import annotations
 from pydantic_ai import Tool
 
 from api.agent_core import tools as core
+from api.agent_core import tracking_tools as tracker
+from api.agent_core.binding import bind
 from api.agent_core.context import Proposal, ToolContext
 from api.pending_actions import PendingProposer
 
@@ -128,6 +130,13 @@ def build_chat_toolset(ctx: ToolContext, proposer: PendingProposer) -> list[Tool
         (propose_profile_field, core.propose_profile_field),
         (propose_profile_note, core.propose_profile_note),
     ]
+
+    # Calorie tracker: bound generically so both adapters share one signature.
+    async def _ctx() -> ToolContext:
+        return ctx
+
+    pairs += [(bind(fn, _ctx, lambda r: r, str), fn) for fn in tracker.READ_TOOLS]
+    pairs += [(bind(fn, _ctx, lambda r: _emit(proposer, r), str), fn) for fn in tracker.WRITE_TOOLS]
     return [
         Tool(
             wrapper,

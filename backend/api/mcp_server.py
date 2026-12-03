@@ -36,6 +36,8 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from api.agent_core import tools as core
+from api.agent_core import tracking_tools as tracker
+from api.agent_core.binding import bind
 from api.agent_core.context import Proposal, ToolContext
 from api.auth import CurrentUser, _decode
 from api.db import service_tx
@@ -119,7 +121,12 @@ _AGENT_INSTRUCTIONS = (
     "the {kind, params, summary} from a proposal). The apply tools mutate immediately, so the "
     "human-in-the-loop is YOUR approval question — never apply a change the user didn't pick, "
     "and never tell them to 'accept it in the app'. When you describe a proposed or applied "
-    "change, use the human-readable summary/message text — never surface raw kind/params/JSON."
+    "change, use the human-readable summary/message text — never surface raw kind/params/JSON. "
+    "Calorie tracker: when the user says what they ate, find each food with search_foods "
+    "(Swedish everyday words), get_recent_foods or lookup_barcode, then propose_log_foods "
+    "with food_key + amount + one of the food's units; foods not in the database go in as "
+    "estimates (name + unit + grams_per_unit + per-100 g values). get_food_day shows the "
+    "day's target, what's left and the entry_ids for changing or removing logged foods."
 )
 
 # stateless_http: each request stands alone (per-request-JWT model). We briefly went
@@ -367,6 +374,15 @@ _TOOLS = [
 
 for _wrapper, _core_fn in _TOOLS:
     mcp_app.tool(name=_core_fn.__name__, description=(_core_fn.__doc__ or "").strip())(_wrapper)
+
+# Calorie tracker: bound generically from the shared core (same signatures as the
+# in-process adapter, see api.agent_core.binding).
+for _core_fn in tracker.READ_TOOLS:
+    mcp_app.tool(name=_core_fn.__name__, description=(_core_fn.__doc__ or "").strip())(
+        bind(_core_fn, _ctx_from_token, lambda r: r, str))
+for _core_fn in tracker.WRITE_TOOLS:
+    mcp_app.tool(name=_core_fn.__name__, description=(_core_fn.__doc__ or "").strip())(
+        bind(_core_fn, _ctx_from_token, _proposal_payload, dict))
 
 # apply_proposal is MCP-only (no shared-core twin). The in-process adapter applies
 # writes via the web app's accept UI; a generic MCP host like Claude Code has no such

@@ -23,6 +23,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from api.agent_core.tracking_tools import TRACKER_EXECUTORS
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, service_tx, user_tx
 
@@ -548,6 +549,8 @@ _EXECUTORS = {
     "profile.note":             _exec_profile_note,
     "pantry.add":               _exec_pantry_add,
     "pantry.remove":            _exec_pantry_remove,
+    # Calorie tracker (food.*, weight.*, goal.*), defined next to their propose tools.
+    **TRACKER_EXECUTORS,
 }
 
 
