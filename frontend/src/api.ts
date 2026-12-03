@@ -1170,6 +1170,40 @@ export interface Journey {
   plan_goal_date: string | null;
   projected_goal_date: string | null;
   checkin: JourneyCheckin | null;
+  motivation: JourneyMotivation | null;
+}
+// Stamps (earned once, dated), streaks, records and last week's postcard.
+export interface JourneyStamp {
+  id: string;            // kg_1, kg_5, pct_10, halfway, goal, log_7, weigh_4, budget_1 …
+  kind: "weight" | "habit";
+  value: number;
+  earned_on: string | null;
+  target_kg: number | null;
+}
+export interface JourneyStreak { current: number; best: number; alive: boolean }
+export interface JourneyPostcard {
+  week_start: string;
+  week_end: string;
+  trend_change_kg: number | null;
+  lost_total_kg: number | null;
+  logged_days: number;
+  on_target_days: number;
+  best_day: string | null;
+  balance: number | null;
+  goal_date: string | null;
+  goal_date_week_before: string | null;
+  stamps: string[];
+}
+export interface JourneyMotivation {
+  stamps: JourneyStamp[];
+  log_streak: JourneyStreak;
+  weigh_streak: JourneyStreak;
+  budget_streak: JourneyStreak;
+  lowest: JourneyPoint | null;
+  best_week_start: string | null;
+  best_week_kg: number | null;
+  progress: number | null;
+  postcard: JourneyPostcard | null;
 }
 
 export async function fetchJourney(): Promise<Journey> {

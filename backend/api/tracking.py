@@ -25,6 +25,7 @@ from api.food_catalog import (
 )
 from api.food_parse import FoodDraft, Slot, parse_food
 from api import journey as jy
+from api import motivation as mv
 from api import kcal_budget as kb
 from api.day_pace import DayPace
 from api.nutrition_targets import (
@@ -802,6 +803,46 @@ class CheckinOut(BaseModel):
     suggested_target_kcal: int | None
 
 
+class StampOut(BaseModel):
+    id: str
+    kind: str
+    value: float
+    earned_on: str | None
+    target_kg: float | None
+
+
+class StreakOut(BaseModel):
+    current: int
+    best: int
+    alive: bool
+
+
+class PostcardOut(BaseModel):
+    week_start: str
+    week_end: str
+    trend_change_kg: float | None
+    lost_total_kg: float | None
+    logged_days: int
+    on_target_days: int
+    best_day: str | None
+    balance: int | None
+    goal_date: str | None
+    goal_date_week_before: str | None
+    stamps: list[str]
+
+
+class MotivationOut(BaseModel):
+    stamps: list[StampOut]
+    log_streak: StreakOut
+    weigh_streak: StreakOut
+    budget_streak: StreakOut
+    lowest: PointOut | None
+    best_week_start: str | None
+    best_week_kg: float | None
+    progress: float | None
+    postcard: PostcardOut | None
+
+
 class JourneyOut(BaseModel):
     start: PointOut | None
     goal_kg: float | None
@@ -821,6 +862,7 @@ class JourneyOut(BaseModel):
     plan_goal_date: str | None
     projected_goal_date: str | None
     checkin: CheckinOut | None
+    motivation: MotivationOut | None = None
 
 
 class CalibrationIn(BaseModel):
@@ -872,6 +914,7 @@ async def _journey(conn, today: date) -> JourneyOut:
                      reached_on=_iso(x.reached_on))
         for x in jy.milestones(start, prof.goal_weight_kg, prof.weekly_loss_kg, trend, today)
     ]
+    out.motivation = await _motivation(conn, today, start, prof.goal_weight_kg, weights, trend, intake)
     if not (prof.sex and prof.birth_year and prof.height_cm):
         return out
 
@@ -915,6 +958,49 @@ async def _journey(conn, today: date) -> JourneyOut:
                                    if c.suggested_adjust is not None else None),
         )
     return out
+
+
+async def _motivation(
+    conn, today: date, start: jy.Point, goal_kg: float | None, weights: list[jy.Point],
+    trend: list[jy.Point], intake: dict[date, float],
+) -> MotivationOut:
+    """Stamps, streaks, records and last week's postcard (api.motivation). Weeks
+    are scored like the kcal history: unlogged days count as on target."""
+    first = kb.monday_of(min(start.day, min(intake, default=start.day)))
+    all_days = [first + timedelta(days=i) for i in range((today - first).days + 1)]
+    targets = await _targets_by_day(conn, all_days)
+    floor = await _floor(conn)
+    weeks: list[mv.WeekResult] = []
+    monday = first
+    while monday + timedelta(days=6) < today:
+        w = kb.week_budget(monday + timedelta(days=6), targets, intake, floor)
+        counted = [(x.target, x.eaten if x.eaten is not None else x.target) for x in w.days if x.target]
+        weeks.append(mv.WeekResult(monday, round(sum(t - c for t, c in counted)),
+                                   sum(1 for x in w.days if x.eaten is not None)))
+        monday += timedelta(weeks=1)
+    m = mv.motivation(today, start, goal_kg, weights, trend, intake, targets, weeks)
+
+    def streak(x: mv.Streak) -> StreakOut:
+        return StreakOut(current=x.current, best=x.best, alive=x.alive)
+
+    p = m.postcard
+    return MotivationOut(
+        stamps=[StampOut(id=x.id, kind=x.kind, value=x.value, earned_on=_iso(x.earned_on),
+                         target_kg=x.target_kg) for x in m.stamps],
+        log_streak=streak(m.log_streak), weigh_streak=streak(m.weigh_streak),
+        budget_streak=streak(m.budget_streak),
+        lowest=_pt(m.lowest) if m.lowest else None,
+        best_week_start=_iso(m.best_week[0]) if m.best_week else None,
+        best_week_kg=m.best_week[1] if m.best_week else None,
+        progress=round(m.progress, 4) if m.progress is not None else None,
+        postcard=PostcardOut(
+            week_start=p.week_start.isoformat(), week_end=p.week_end.isoformat(),
+            trend_change_kg=p.trend_change_kg, lost_total_kg=p.lost_total_kg,
+            logged_days=p.logged_days, on_target_days=p.on_target_days, best_day=_iso(p.best_day),
+            balance=p.balance, goal_date=_iso(p.goal_date),
+            goal_date_week_before=_iso(p.goal_date_week_before), stamps=p.stamps,
+        ) if p else None,
+    )
 
 
 @router.get("/journey", response_model=JourneyOut)

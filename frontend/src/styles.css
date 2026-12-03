@@ -3037,3 +3037,106 @@ input[type="checkbox"] {
 .pace-snack-over { background: var(--terracotta); }
 /* What the snack budget allows by now: same ink tick as on the ring. */
 .pace-snack-tick { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--paper); }
+
+/* ---- Journey motivation: route, passport stamps, streaks, postcard ---------- */
+.baseline { align-items: baseline; }
+
+/* Route: a train line from start to goal. */
+.route-pct { font-family: var(--font-serif); font-size: 22px; color: var(--ink); }
+.route-rail { stroke: var(--cream-3); stroke-width: 6; stroke-linecap: round; }
+.route-done { stroke: var(--sage); stroke-width: 6; stroke-linecap: round; }
+.route-stop { fill: var(--paper); stroke: var(--taupe-3); stroke-width: 2.5; }
+.route-stop-done { fill: var(--sage); stroke: var(--paper); stroke-width: 2.5; }
+.route-terminus { fill: var(--sage-dark); stroke: var(--paper); stroke-width: 2.5; }
+.route-goal { fill: var(--paper); stroke: var(--terracotta); stroke-width: 2.5; }
+.route-label { font-size: 11px; fill: var(--taupe-2); font-variant-numeric: tabular-nums; }
+.route-label-goal { fill: var(--terracotta-dark); font-weight: 600; }
+.route-pin path { fill: var(--terracotta); stroke: var(--paper); stroke-width: 1.5; }
+.route-pin-dot { fill: var(--paper); }
+.route-now { font-size: 12px; font-weight: 600; fill: var(--ink); }
+
+/* Passport stamps: ink colours, worn by an SVG noise mask (Stamp.tsx). */
+.pass { background: repeating-linear-gradient(180deg, transparent 0 27px, rgba(138, 122, 100, 0.07) 27px 28px), var(--paper); }
+.pass-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: var(--space-4) var(--space-2); }
+.pass-cell { margin: 0; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); text-align: center; }
+.pass-cell figcaption { font-size: 13px; color: var(--ink); line-height: 1.3; }
+.pass-cell figcaption span { display: block; font-size: 12px; color: var(--taupe-2); }
+.pass-cell-todo figcaption { color: var(--taupe-2); }
+.stamp { overflow: visible; }
+.stamp-weight { color: var(--terracotta-dark); }
+.stamp-habit { color: var(--sage-dark); }
+.stamp-todo { color: var(--taupe-3); }
+.stamp-rim { font-family: var(--font-sans); font-size: 7.2px; font-weight: 700; letter-spacing: 0.14em; fill: currentColor; }
+.stamp-face { font-family: var(--font-serif); font-weight: 700; fill: currentColor; }
+
+/* Streaks and records. */
+.streaks { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-3); }
+.streak { display: flex; flex-direction: column; align-items: flex-start; }
+.streak-n { font-family: var(--font-serif); font-size: 34px; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.streak-unit { font-size: 13px; color: var(--ink); }
+.streak-label { font-size: 13px; color: var(--taupe); }
+.streak-best { font-size: 12px; color: var(--taupe-2); margin-top: var(--space-1); }
+.streak-nudge { padding: var(--space-2) var(--space-3); border-left: 3px solid var(--honey); background: var(--honey-soft); border-radius: var(--r-sm); font-size: 14px; }
+.records { display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-4); margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--line); font-size: 14px; }
+.records dt { color: var(--taupe); }
+.records dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* Postcard: message left, perforated postage stamp + postmark right. */
+.postcard {
+  display: grid; grid-template-columns: 1fr auto; gap: var(--space-4);
+  padding: var(--space-5); background: #fdf8ef; border: 1px solid var(--line-strong);
+  border-radius: var(--r-md); box-shadow: var(--shadow-md); transform: rotate(-0.6deg);
+}
+.postcard-msg { border-right: 1px dashed var(--line-strong); padding-right: var(--space-4); }
+.postcard-hello { font-family: var(--font-serif); font-style: italic; font-size: 22px; margin: 0 0 var(--space-3); color: var(--ink); }
+.postcard-msg ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); }
+.postcard-msg li { font-size: 15px; line-height: 1.4; color: var(--ink);
+  padding-bottom: var(--space-1); border-bottom: 1px solid rgba(138, 122, 100, 0.18); }
+.postcard-sign { font-family: var(--font-serif); font-style: italic; color: var(--taupe); margin: var(--space-3) 0 0; }
+.postcard-side { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); }
+.postage {
+  width: 88px; padding: 12px 8px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  background: var(--terracotta-soft); color: var(--terracotta-dark); transform: rotate(3deg);
+  /* perforated edge: a dotted outline in the card's colour bites into the border */
+  outline: 6px dotted #fdf8ef; outline-offset: -3px; box-shadow: 0 1px 2px rgba(60, 45, 25, 0.15);
+}
+.postage-n { font-family: var(--font-serif); font-size: 36px; line-height: 1; font-weight: 700; }
+.postage-label { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-align: center; }
+.postmark { width: 110px; height: 36px; margin-top: -18px; margin-left: -40px; }
+.postmark path { fill: none; stroke: var(--taupe-2); stroke-width: 1.4; opacity: 0.65; }
+@media (max-width: 520px) {
+  .postcard { grid-template-columns: 1fr; padding: var(--space-4); }
+  .postcard-msg { border-right: none; padding-right: 0; border-bottom: 1px dashed var(--line-strong); padding-bottom: var(--space-3); }
+  .postcard-side { flex-direction: row; justify-content: flex-end; }
+  .postmark { margin: 0; }
+}
+
+/* Celebration: the stamp is pressed onto the page. */
+.celebrate-backdrop { display: flex; align-items: center; justify-content: center; }
+.celebrate {
+  background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-lg);
+  padding: var(--space-6) var(--space-5) var(--space-5); width: min(360px, calc(100vw - 32px));
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  animation: fadeIn 0.2s ease;
+}
+.celebrate-kicker { font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--taupe-2); margin: 0 0 var(--space-3); }
+.celebrate-stamp { position: relative; width: 200px; height: 200px; animation: stamp-press 0.62s cubic-bezier(0.2, 0.9, 0.3, 1.2) both 0.15s; }
+.celebrate-bloom {
+  position: absolute; inset: 14px; border-radius: 50%; border: 3px solid currentColor; color: var(--terracotta);
+  opacity: 0; animation: ink-bloom 0.9s ease-out 0.55s both;
+}
+.celebrate-name { font-family: var(--font-serif); margin: var(--space-4) 0 var(--space-1); }
+.celebrate-actions { justify-content: center; }
+@keyframes stamp-press {
+  0% { transform: scale(2.3) rotate(-16deg); opacity: 0; }
+  55% { transform: scale(0.94) rotate(2deg); opacity: 1; }
+  70% { transform: scale(1.03) rotate(-1deg); }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+@keyframes ink-bloom {
+  0% { transform: scale(0.9); opacity: 0.45; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .celebrate-stamp, .celebrate-bloom { animation: none; }
+}

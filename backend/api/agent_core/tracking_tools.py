@@ -415,6 +415,31 @@ async def get_journey(ctx: ToolContext) -> str:
                f"{c.current_target_kcal} → {c.suggested_target_kcal} kcal "
                "(propose_accept_checkin)" if c.suggested_adjust is not None else "; no change suggested")
         )
+    mo = j.motivation
+    if mo:
+        if mo.progress is not None:
+            lines.append(f"Progress to goal: {round(mo.progress * 100)} %")
+        lines.append(
+            f"Streaks: logging {mo.log_streak.current} days (best {mo.log_streak.best}"
+            f"{'' if mo.log_streak.alive else '; today not logged yet'}) · weigh-in weeks "
+            f"{mo.weigh_streak.current} (best {mo.weigh_streak.best}) · weeks within budget "
+            f"{mo.budget_streak.current} (best {mo.budget_streak.best})")
+        earned = [x for x in mo.stamps if x.earned_on]
+        upcoming = [x for x in mo.stamps if not x.earned_on]
+        lines.append("Stamps earned: " + (", ".join(f"{x.id} ({x.earned_on})" for x in earned) or "none yet"))
+        if upcoming:
+            lines.append("Next stamps: " + ", ".join(
+                x.id + (f" at trend {x.target_kg:g} kg" if x.target_kg else "") for x in upcoming[:4]))
+        if mo.lowest:
+            best = f" · best week {mo.best_week_start}: {mo.best_week_kg:+g} kg" if mo.best_week_start else ""
+            lines.append(f"Lowest weigh-in {mo.lowest.kg:g} kg ({mo.lowest.day}){best}")
+        pc = mo.postcard
+        if pc:
+            change = f"{pc.trend_change_kg:+g} kg" if pc.trend_change_kg is not None else "—"
+            lines.append(
+                f"Last week {pc.week_start}–{pc.week_end}: trend {change}, {pc.logged_days}/7 logged, "
+                f"{pc.on_target_days} on target, budget balance {pc.balance if pc.balance is not None else '—'} "
+                f"kcal, goal date {pc.goal_date_week_before or '—'} → {pc.goal_date or '—'}")
     return "\n".join(lines)
 
 

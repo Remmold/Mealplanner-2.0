@@ -7,20 +7,13 @@ import {
 } from "../api";
 import JourneyChart, { type JourneyRange } from "./JourneyChart";
 import KcalHistoryCard from "./KcalHistoryCard";
+import JourneyRoute from "./journey/JourneyRoute";
+import PostcardCard from "./journey/PostcardCard";
+import StampPass from "./journey/StampPass";
+import StreaksCard from "./journey/StreaksCard";
+import { markPostcardSeen } from "../lib/seen";
 import { Button, Card, Empty, ErrorBanner, List, ListRow, ListRowText, Stat, Tabs } from "./ui";
-
-function useFormat() {
-  const { i18n } = useTranslation();
-  const lang = i18n.language;
-  const day = (iso: string) =>
-    new Date(`${iso}T12:00:00`).toLocaleDateString(lang, { day: "numeric", month: "short" });
-  const month = (iso: string) =>
-    new Date(`${iso}T12:00:00`).toLocaleDateString(lang, { month: "short", year: "numeric" });
-  const kg = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 1 });
-  const kcal = (v: number) => Math.round(v).toLocaleString(lang);
-  const signed = (v: number) => (v > 0 ? "+" : "") + v.toLocaleString(lang, { maximumFractionDigits: 1 });
-  return { day, month, kg, kcal, signed };
-}
+import { useFormat } from "../lib/journeyFormat";
 
 // The weekly check-in: last week vs plan, and — when the user's own data says the
 // formula is off — a suggested calibration they can accept or skip.
@@ -91,6 +84,9 @@ export default function Journey() {
     fetchJourney().then(setData).catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
   useEffect(load, [load]);
+  // Opening Resan reads the postcard: Today's banner goes away.
+  const postcardWeek = data?.motivation?.postcard?.week_start;
+  useEffect(() => { if (postcardWeek) markPostcardSeen(postcardWeek); }, [postcardWeek]);
 
   if (!data) return <div className="today"><ErrorBanner>{error}</ErrorBanner></div>;
   if (!data.start) {
@@ -122,6 +118,11 @@ export default function Journey() {
       </Card>
 
       {data.checkin && <CheckinCard checkin={data.checkin} onDone={load} />}
+
+      {data.motivation && <JourneyRoute journey={data} />}
+      {data.motivation?.postcard && <PostcardCard card={data.motivation.postcard} stamps={data.motivation.stamps} />}
+      {data.motivation && <StreaksCard m={data.motivation} />}
+      {data.motivation && <StampPass stamps={data.motivation.stamps} />}
 
       <Card className="col">
         <div className="row between wrap">

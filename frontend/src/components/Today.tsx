@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarCheck, Target } from "lucide-react";
+import { CalendarCheck, Mail, Target } from "lucide-react";
 import {
   fetchBodyProfile, fetchDay, fetchJourney, fetchWeekBudget, fetchWeights, saveWeight,
-  type BodyProfileOut, type DayLog, type FoodEntry, type MealSlot, type WeekBudget, type WeightPoint,
+  type BodyProfileOut, type DayLog, type FoodEntry, type JourneyMotivation, type JourneyStamp, type MealSlot,
+  type WeekBudget, type WeightPoint,
 } from "../api";
 import AddFoodSheet from "./AddFoodSheet";
 import EditFoodEntry from "./EditFoodEntry";
@@ -14,8 +15,27 @@ import GoalForm from "./GoalForm";
 import MealCard from "./MealCard";
 import { CalorieRing, MacroBars, WeightChart } from "./TodayCharts";
 import WeekBudgetCard from "./WeekBudgetCard";
+import StampCelebration from "./journey/StampCelebration";
+import { isoWeek } from "../lib/journeyFormat";
+import { markStampsSeen, postcardSeen, seenStamps } from "../lib/seen";
 import WeekStrip, { isoLocal } from "./WeekStrip";
 import { Button, Card, ErrorBanner, IconButton, Input, Stat } from "./ui";
+
+// Stamps earned since this device last looked. On a device's first look only a
+// stamp from the past week is celebrated; older ones go straight into the pass.
+function newStamps(m: JourneyMotivation | null): { stamp: JourneyStamp; all: string[] } | null {
+  if (!m) return null;
+  const earned = m.stamps.filter((s) => s.earned_on).sort((a, b) => b.earned_on!.localeCompare(a.earned_on!));
+  const seen = seenStamps();
+  if (seen === null) {
+    const weekAgo = isoLocal(new Date(Date.now() - 7 * 86_400_000));
+    const recent = earned.filter((s) => s.earned_on! >= weekAgo);
+    markStampsSeen(earned.filter((s) => !recent.includes(s)).map((s) => s.id));
+    return recent.length ? { stamp: recent[0], all: recent.map((s) => s.id) } : null;
+  }
+  const fresh = earned.filter((s) => !seen.has(s.id));
+  return fresh.length ? { stamp: fresh[0], all: fresh.map((s) => s.id) } : null;
+}
 
 function eatenBySlot(day: DayLog): Record<MealSlot, number> {
   const out: Record<MealSlot, number> = { breakfast: 0, lunch: 0, dinner: 0, snack: 0 };
@@ -38,6 +58,8 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
   const [editing, setEditing] = useState<FoodEntry | null>(null);
   const [goalOpen, setGoalOpen] = useState(false);
   const [weightInput, setWeightInput] = useState("");
+  const [motivation, setMotivation] = useState<JourneyMotivation | null>(null);
+  const [celebrate, setCelebrate] = useState<{ stamp: JourneyStamp; all: string[] } | null>(null);
   const pace = useDayPace(date === todayIso ? profile?.day_pace : null, day?.meal_targets);
 
   const reloadDay = useCallback(async () => {
@@ -56,8 +78,18 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
   useEffect(() => {
     fetchBodyProfile().then(setProfile).catch(() => setProfile(null));
     fetchWeights(90).then(setWeights).catch(() => setWeights([]));
-    fetchJourney().then((j) => setCheckinReady(j.checkin != null)).catch(() => setCheckinReady(false));
+    fetchJourney().then((j) => {
+      setCheckinReady(j.checkin != null);
+      setMotivation(j.motivation);
+      setCelebrate(newStamps(j.motivation));
+    }).catch(() => setCheckinReady(false));
   }, []);
+
+  function closeCelebration(open: boolean) {
+    if (celebrate) markStampsSeen(celebrate.all);
+    setCelebrate(null);
+    if (open) onOpenJourney();
+  }
 
   async function logWeight() {
     const w = Number(weightInput.replace(",", "."));
@@ -87,6 +119,19 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
       <WeekStrip date={date} today={todayIso} onPick={setDate} version={version} />
 
       <ErrorBanner>{error}</ErrorBanner>
+
+      {motivation?.postcard && !postcardSeen(motivation.postcard.week_start) && (
+        <Card variant="soft" className="row mb-3">
+          <Mail size={20} aria-hidden />
+          <span className="flex-1">{t("journey.pcBanner", { n: isoWeek(motivation.postcard.week_start) })}</span>
+          <Button size="sm" onClick={onOpenJourney}>{t("journey.pcRead")}</Button>
+        </Card>
+      )}
+
+      {celebrate && (
+        <StampCelebration stamp={celebrate.stamp} more={celebrate.all.length - 1}
+          onClose={() => closeCelebration(false)} onOpen={() => closeCelebration(true)} />
+      )}
 
       {checkinReady && (
         <Card variant="soft" className="row mb-3">
