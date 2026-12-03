@@ -8,6 +8,7 @@ import {
 import AddFoodSheet from "./AddFoodSheet";
 import EditFoodEntry from "./EditFoodEntry";
 import { SLOTS } from "./FoodDetail";
+import DayPaceLine from "./DayPaceLine";
 import GoalForm from "./GoalForm";
 import MealCard from "./MealCard";
 import { CalorieRing, MacroBars, WeightChart } from "./TodayCharts";
@@ -101,6 +102,9 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
               </p>
             )}
             <MacroBars totals={day.totals} targets={targets} />
+            {date === todayIso && profile?.day_pace?.enabled && day.meal_targets && (
+              <DayPaceLine pace={profile.day_pace} budgets={day.meal_targets} eaten={day.totals.kcal} />
+            )}
             <IconButton className="today-goal-btn" onClick={() => setGoalOpen(true)} aria-label={t("today.editGoal")}>
               <Target size={18} />
             </IconButton>

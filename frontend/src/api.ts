@@ -1081,8 +1081,38 @@ export interface BodyProfileOut extends BodyProfile {
   meal_targets: Record<MealSlot, number> | null;
   weeks_to_goal: number | null;
   tdee_adjust_kcal: number;
+  day_pace: DayPace | null;
 }
 export interface WeightPoint { logged_on: string; weight_kg: number }
+
+// "Day pace" settings: times as "HH:MM". null on the profile = never set up.
+export interface DayPace {
+  enabled: boolean;
+  day_start: string;
+  day_end: string;
+  breakfast_start: string;
+  breakfast_end: string;
+  lunch_start: string;
+  lunch_end: string;
+  dinner_start: string;
+  dinner_end: string;
+}
+
+export const DEFAULT_DAY_PACE: DayPace = {
+  enabled: false,
+  day_start: "07:00",
+  day_end: "22:00",
+  breakfast_start: "07:00",
+  breakfast_end: "09:00",
+  lunch_start: "11:30",
+  lunch_end: "13:30",
+  dinner_start: "17:30",
+  dinner_end: "19:30",
+};
+
+export async function saveDayPace(p: DayPace): Promise<BodyProfileOut> {
+  return json(await authFetch("/tracking/pace", { method: "PUT", body: JSON.stringify(p) }));
+}
 
 // ---- Weight-loss journey ------------------------------------------------
 export interface JourneyPoint { day: string; kg: number; assumed: boolean }

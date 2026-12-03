@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  previewBodyProfile, saveBodyProfile, saveWeight,
-  type Activity, type BodyProfile, type BodyProfileOut, type Sex,
+  DEFAULT_DAY_PACE, previewBodyProfile, saveBodyProfile, saveDayPace, saveWeight,
+  type Activity, type BodyProfile, type BodyProfileOut, type DayPace, type Sex,
 } from "../api";
+import { paceValid } from "../lib/dayPace";
 import { SLOTS } from "./FoodDetail";
-import { Button, Card, ErrorBanner, Field, Input, Modal, Select, Stat } from "./ui";
+import { Button, Card, ErrorBanner, Field, Input, Modal, Select, Stat, Tabs } from "./ui";
 
 const ACTIVITIES: Activity[] = ["sedentary", "light", "moderate", "active", "very_active"];
 const PACES = ["0.25", "0.5", "0.75", "1"];
@@ -39,6 +40,10 @@ export default function GoalForm({
   const [loss, setLoss] = useState(String(profile.weekly_loss_kg));
   const [override, setOverride] = useState(String(profile.kcal_target_override ?? ""));
   const [preview, setPreview] = useState<BodyProfileOut>(profile);
+  const [pace, setPace] = useState<DayPace>(profile.day_pace ?? DEFAULT_DAY_PACE);
+  const paceChanged = JSON.stringify(pace) !== JSON.stringify(profile.day_pace ?? DEFAULT_DAY_PACE);
+  const setTime = (key: keyof DayPace) => (e: { target: { value: string } }) =>
+    setPace((p) => ({ ...p, [key]: e.target.value }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,7 +71,9 @@ export default function GoalForm({
     setError(null);
     try {
       if (draftWeight !== null && draftWeight !== profile.current_weight_kg) await saveWeight(today, draftWeight);
-      onSaved(await saveBodyProfile(draft));
+      let out = await saveBodyProfile(draft);
+      if (paceChanged) out = await saveDayPace(pace);
+      onSaved(out);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -164,9 +171,38 @@ export default function GoalForm({
         )}
       </Card>
 
+      <Card className="mt-4 col">
+        <div className="row between wrap">
+          <h3 className="m-0">{t("today.paceSettings")}</h3>
+          <Tabs
+            value={pace.enabled ? "on" : "off"}
+            onChange={(v) => setPace((p) => ({ ...p, enabled: v === "on" }))}
+            options={[{ value: "off", label: t("today.paceOff") }, { value: "on", label: t("today.paceOnLabel") }]}
+          />
+        </div>
+        <p className="muted text-small m-0">{t("today.paceExplain")}</p>
+        {pace.enabled && (
+          <div className="form-grid">
+            {(["day", "breakfast", "lunch", "dinner"] as const).map((k) => (
+              <Field key={k} className="field-col">
+                {t(`today.paceTimes.${k}`)}
+                <div className="row-2">
+                  <Input type="time" value={pace[`${k}_start`]} onChange={setTime(`${k}_start`)}
+                    aria-label={`${t(`today.paceTimes.${k}`)} ${t("today.paceFrom")}`} />
+                  <span className="muted">–</span>
+                  <Input type="time" value={pace[`${k}_end`]} onChange={setTime(`${k}_end`)}
+                    aria-label={`${t(`today.paceTimes.${k}`)} ${t("today.paceTo")}`} />
+                </div>
+              </Field>
+            ))}
+          </div>
+        )}
+        {pace.enabled && !paceValid(pace) && <p className="text-small m-0">{t("today.paceInvalid")}</p>}
+      </Card>
+
       <div className="row mt-4">
         <Button variant="ghost" className="ml-auto" onClick={onClose}>{t("common.cancel")}</Button>
-        <Button variant="primary" disabled={saving} onClick={save}>
+        <Button variant="primary" disabled={saving || (pace.enabled && !paceValid(pace))} onClick={save}>
           {saving ? t("common.saving") : t("common.save")}
         </Button>
       </div>

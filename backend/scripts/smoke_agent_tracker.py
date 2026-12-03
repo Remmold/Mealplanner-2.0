@@ -126,6 +126,29 @@ async def run(user_id: str) -> None:
         finally:
             await apply(await t.propose_set_calibration(ctx, original_adjust), "restore the calibration")
         check(f"daily target {target}" in await t.get_goal(ctx), "target back to where it was")
+        async with service_tx() as conn:
+            pace_before = await conn.fetchval(
+                "SELECT day_pace FROM hearth.body_profiles WHERE user_id = $1::uuid", user_id)
+        try:
+            await apply(await t.propose_set_day_pace(ctx, lunch_start="12:00", lunch_end="13:00"),
+                        "day pace on, lunch 12–13")
+            async with service_tx() as conn:
+                pace = await conn.fetchval(
+                    "SELECT day_pace FROM hearth.body_profiles WHERE user_id = $1::uuid", user_id)
+            check(pace["enabled"] and pace["lunch_start"] == "12:00", "the day pace is stored")
+            await apply(await t.propose_update_goal(ctx), "re-save the goal with pace on")
+            async with service_tx() as conn:
+                again = await conn.fetchval(
+                    "SELECT day_pace FROM hearth.body_profiles WHERE user_id = $1::uuid", user_id)
+            check(again == pace, "saving the goal keeps the day pace")
+            check("Day pace (" in await t.get_food_day(ctx), "get_food_day (today) reports the pace")
+            check("Day pace (" not in await t.get_food_day(ctx, DAY), "…and not on other days")
+            check(isinstance(await t.propose_set_day_pace(ctx, lunch_start="14:00"), str),
+                  "a lunch window ending before it starts is refused")
+        finally:
+            async with service_tx() as conn:
+                await conn.execute("UPDATE hearth.body_profiles SET day_pace = $2 WHERE user_id = $1::uuid",
+                                   user_id, pace_before)
         for name, fn in (("accept", t.propose_accept_checkin), ("dismiss", t.propose_dismiss_checkin)):
             res = await fn(ctx)
             check(isinstance(res, (Proposal, str)), f"propose_{name}_checkin answers (not applied): "

@@ -42,6 +42,7 @@ ROUTE_TO_TOOL = {
     ("PUT", "/tracking/calibration"): "propose_set_calibration",
     ("GET", "/tracking/week"): "get_week_budget",
     ("GET", "/tracking/kcal-history"): "get_kcal_history",
+    ("PUT", "/tracking/pace"): "propose_set_day_pace",
 }
 
 

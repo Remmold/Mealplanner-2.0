@@ -22,6 +22,10 @@ services:
       - "8000"
     env_file:
       - ./backend/.env
+    environment:
+      # "Today" (date.today() / datetime.now()) must be the user's day: in UTC the
+      # server thought it was still yesterday until 01:00 (02:00 in summer).
+      TZ: Europe/Stockholm
     volumes:
       # Generated food images are written to disk and served via FileResponse;
       # mount to the host so they survive `down/up --build`.

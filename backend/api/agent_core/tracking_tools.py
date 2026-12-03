@@ -10,7 +10,7 @@ so everything runs as `ctx.user`.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, ValidationError
@@ -20,6 +20,7 @@ from api.agent_core.context import Proposal, ToolContext
 from api.auth import CurrentUser
 from api.db import user_tx
 from api.food_catalog import CustomFoodIn, FoodHit, resolve_food_key, valid_barcode
+from api.day_pace import DayPace, day_fraction, expected_kcal
 from api.food_parse import ParsedItem, ground_items
 from api.servings import UNITS, Food, grams_for, totals_for
 
@@ -151,6 +152,15 @@ async def get_food_day(ctx: ToolContext, day: str = "") -> str:
         )
     else:
         lines.append(f"Eaten {round(tot.kcal)} kcal (no goal set — see get_goal).")
+    if t and out.meal_targets and out.date == date.today().isoformat():
+        prof = await tr.get_body_profile(ctx.user)
+        if prof.day_pace and prof.day_pace.enabled:
+            now = datetime.now().time()
+            expected = expected_kcal(now, prof.day_pace, out.meal_targets)
+            diff = round(tot.kcal) - expected
+            where = "on pace" if abs(diff) < 50 else f"{abs(diff)} kcal {'ahead of' if diff > 0 else 'behind'} pace"
+            lines.append(f"Day pace ({now:%H:%M}, {round(day_fraction(now, prof.day_pace) * 100)} % of the day "
+                         f"gone): about {expected} kcal would be eaten by now on these meal times — {where}")
     for slot in SLOTS:
         entries = [e for e in out.entries if e.slot == slot]
         kcal = round(sum(e.totals.kcal for e in entries))
@@ -786,6 +796,41 @@ async def propose_set_calibration(ctx: ToolContext, tdee_adjust_kcal: int) -> Pr
     )
 
 
+async def propose_set_day_pace(
+    ctx: ToolContext,
+    enabled: bool = True,
+    day_start: str | None = None,
+    day_end: str | None = None,
+    breakfast_start: str | None = None,
+    breakfast_end: str | None = None,
+    lunch_start: str | None = None,
+    lunch_end: str | None = None,
+    dinner_start: str | None = None,
+    dinner_end: str | None = None,
+) -> Proposal | str:
+    """PROPOSE turning the 'day pace' line on Today on or off and/or changing its
+    times ("HH:MM"). Day pace shows how much of the day has passed and about how many
+    kcal would be eaten by now if on track, each meal's budget phasing in across its
+    window. Omitted times keep their current (or default) values."""
+    prof = await tr.get_body_profile(ctx.user)
+    base = (prof.day_pace or DayPace()).model_dump()
+    changes = dict(day_start=day_start, day_end=day_end, breakfast_start=breakfast_start,
+                   breakfast_end=breakfast_end, lunch_start=lunch_start, lunch_end=lunch_end,
+                   dinner_start=dinner_start, dinner_end=dinner_end)
+    try:
+        pace = DayPace(**{**base, **{k: v for k, v in changes.items() if v}, "enabled": enabled})
+    except ValidationError as e:
+        return f"Error: {_error(e)}"
+    times = (f"day {pace.day_start}–{pace.day_end}, breakfast {pace.breakfast_start}–{pace.breakfast_end}, "
+             f"lunch {pace.lunch_start}–{pace.lunch_end}, dinner {pace.dinner_start}–{pace.dinner_end}")
+    return Proposal(
+        kind="pace.set",
+        summary=_msg(ctx, f"{'Show' if enabled else 'Hide'} the day pace ({times})",
+                     f"{'Visa' if enabled else 'Dölj'} dagens tempo ({times})"),
+        params=pace.model_dump(),
+    )
+
+
 async def _exec_accept_checkin(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
     out = await tr.accept_checkin(user)
     target = f" Daily target is now {out.targets.kcal} kcal." if out.targets else ""
@@ -801,6 +846,11 @@ async def _exec_calibration(user: CurrentUser, p: dict) -> tuple[str, dict[str, 
     out = await tr.put_calibration(tr.CalibrationIn(**p), user)
     target = f" Daily target is now {out.targets.kcal} kcal." if out.targets else ""
     return f"Calibration set to {out.tdee_adjust_kcal:+d} kcal/day.{target}", {}
+
+
+async def _exec_day_pace(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    out = await tr.put_day_pace(DayPace(**p), user)
+    return f"Day pace {'on' if out.day_pace and out.day_pace.enabled else 'off'}.", {}
 
 
 async def _exec_goal_update(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
@@ -825,6 +875,7 @@ TRACKER_EXECUTORS = {
     "journey.accept_checkin": _exec_accept_checkin,
     "journey.dismiss_checkin": _exec_dismiss_checkin,
     "journey.calibration": _exec_calibration,
+    "pace.set": _exec_day_pace,
 }
 
 READ_TOOLS = [
@@ -836,5 +887,5 @@ WRITE_TOOLS = [
     propose_log_foods, propose_quick_kcal, propose_update_food_entry, propose_delete_food_entry,
     propose_favorite_food, propose_unfavorite_food, propose_create_product, propose_log_weight,
     propose_delete_weight, propose_update_goal, propose_accept_checkin, propose_dismiss_checkin,
-    propose_set_calibration,
+    propose_set_calibration, propose_set_day_pace,
 ]

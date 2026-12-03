@@ -42,6 +42,7 @@ async def run(user_id: str, with_ai: bool) -> None:
     created: list[str] = []
     fav_key: str | None = None
     weighed_in = False
+    pace_touched, pace_before = False, None
     custom_ids: list[str] = []
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://smoke", timeout=120) as c:
@@ -167,6 +168,17 @@ async def run(user_id: str, with_ai: bool) -> None:
                       "the day view's ring target is the adjusted one, with the normal one alongside")
                 r = await c.get("/tracking/kcal-history", params={"weeks": 4})
                 check(r.status_code == 200 and len(r.json()["weeks"]) == 4, "kcal history for 4 weeks")
+
+                # Day pace: the settings round-trip; a window ending before it starts is refused.
+                pace_before = saved["day_pace"]
+                trial = {"enabled": True, "day_start": "06:30", "day_end": "22:00", "breakfast_start": "06:30",
+                 "breakfast_end": "08:00", "lunch_start": "12:00", "lunch_end": "13:00",
+                 "dinner_start": "18:00", "dinner_end": "19:30"}
+                r = await c.put("/tracking/pace", json=trial)
+                pace_touched = True
+                check(r.status_code == 200 and r.json()["day_pace"] == trial, "day pace saves and comes back")
+                r = await c.put("/tracking/pace", json={**trial, "lunch_start": "14:00"})
+                check(r.status_code == 422, "a meal window ending before it starts is refused")
             else:
                 print("  skip  target checks: no complete goal profile for this user")
 
@@ -180,6 +192,10 @@ async def run(user_id: str, with_ai: bool) -> None:
         finally:
             if weighed_in:
                 await c.delete(f"/tracking/weight/{DAY}")
+            if pace_touched:
+                async with service_tx() as conn:
+                    await conn.execute("UPDATE hearth.body_profiles SET day_pace = $2 WHERE user_id = $1::uuid",
+                                       user_id, pace_before)
             for eid in created:
                 await c.delete(f"/tracking/entries/{eid}")
             if fav_key:

@@ -26,6 +26,7 @@ from api.food_catalog import (
 from api.food_parse import FoodDraft, Slot, parse_food
 from api import journey as jy
 from api import kcal_budget as kb
+from api.day_pace import DayPace
 from api.nutrition_targets import (
     ACTIVITY_FACTOR, KCAL_FLOOR, Activity, Sex, bmr_mifflin, compute_targets, meal_targets,
     weeks_to_goal,
@@ -68,6 +69,9 @@ class BodyProfileOut(BodyProfileIn):
     # kcal/day added to the formula's burn from the user's own data (accepted
     # weekly check-ins); not part of BodyProfileIn so saving the form keeps it.
     tdee_adjust_kcal: int = 0
+    # Opt-in "day pace" settings (None = never set up); also kept out of
+    # BodyProfileIn for the same reason.
+    day_pace: DayPace | None = None
 
 
 class ProfilePreviewIn(BodyProfileIn):
@@ -160,7 +164,10 @@ async def _latest_weight(conn, on_or_before: date) -> float | None:
 
 async def _load_profile(conn, on: date) -> BodyProfileOut:
     prof, adjust = await _profile_row(conn)
-    return _with_targets(prof, await _latest_weight(conn, on), on, adjust)
+    out = _with_targets(prof, await _latest_weight(conn, on), on, adjust)
+    pace = await conn.fetchval("SELECT day_pace FROM hearth.body_profiles WHERE user_id = auth.uid()")
+    out.day_pace = DayPace(**pace) if pace else None
+    return out
 
 
 async def _profile_row(conn) -> tuple[BodyProfileIn, int]:
@@ -900,6 +907,19 @@ async def put_calibration(body: CalibrationIn, user: CurrentUser = Depends(get_c
         res = await conn.execute(
             "UPDATE hearth.body_profiles SET tdee_adjust_kcal = $1 WHERE user_id = auth.uid()",
             body.tdee_adjust_kcal,
+        )
+        if res.endswith(" 0"):
+            raise HTTPException(409, "Set up your goal first.")
+        return await _load_profile(conn, date.today())
+
+
+@router.put("/pace", response_model=BodyProfileOut)
+async def put_day_pace(body: DayPace, user: CurrentUser = Depends(get_current_user)):
+    """Turn the day-pace line on or off and set its meal times."""
+    async with user_tx(user) as conn:
+        res = await conn.execute(
+            "UPDATE hearth.body_profiles SET day_pace = $1 WHERE user_id = auth.uid()",
+            body.model_dump(),
         )
         if res.endswith(" 0"):
             raise HTTPException(409, "Set up your goal first.")
