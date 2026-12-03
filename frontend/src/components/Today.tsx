@@ -16,6 +16,12 @@ import WeekBudgetCard from "./WeekBudgetCard";
 import WeekStrip, { isoLocal } from "./WeekStrip";
 import { Button, Card, ErrorBanner, IconButton, Input, Stat } from "./ui";
 
+function eatenBySlot(day: DayLog): Record<MealSlot, number> {
+  const out: Record<MealSlot, number> = { breakfast: 0, lunch: 0, dinner: 0, snack: 0 };
+  for (const e of day.entries) out[e.slot] += e.totals.kcal;
+  return out;
+}
+
 export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) {
   const { t, i18n } = useTranslation();
   const [checkinReady, setCheckinReady] = useState(false);
@@ -102,7 +108,7 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
                 {t("today.adjustedNote", { kcal: day.base_target_kcal.toLocaleString(i18n.language) })}
               </p>
             )}
-            {pace && <DayPaceLine pace={pace} eaten={day.totals.kcal} />}
+            {pace && <DayPaceLine pace={pace} eaten={day.totals.kcal} eatenBySlot={eatenBySlot(day)} />}
             <MacroBars totals={day.totals} targets={targets} />
             <IconButton className="today-goal-btn" onClick={() => setGoalOpen(true)} aria-label={t("today.editGoal")}>
               <Target size={18} />

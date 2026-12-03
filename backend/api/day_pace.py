@@ -67,3 +67,22 @@ def expected_kcal(now: time, pace: DayPace, meal_budgets: dict[str, int]) -> int
         total += meal_budgets.get(meal, 0) * ramp(t, start, end)
     total += meal_budgets.get("snack", 0) * ramp(t, minutes(pace.day_start), minutes(pace.day_end))
     return round(total)
+
+
+def snack_budget(now: time, pace: DayPace, meal_budgets: dict[str, int],
+                 eaten_by_slot: dict[str, float]) -> int:
+    """Snacks are the day's buffer: what a meal went over comes off the snack budget
+    at once; what a meal stayed under is added only once that meal's window has
+    ended (lunch's budget isn't snack money at 10:00). Never below 0."""
+    t = now.hour * 60 + now.minute
+    total = float(meal_budgets.get("snack", 0))
+    for meal in ("breakfast", "lunch", "dinner"):
+        left = meal_budgets.get(meal, 0) - eaten_by_slot.get(meal, 0.0)
+        if left < 0 or t >= minutes(getattr(pace, f"{meal}_end")):
+            total += left
+    return max(0, round(total))
+
+
+def snack_allowed_now(now: time, pace: DayPace, budget: int) -> int:
+    """The (buffer-adjusted) snack budget spread over the waking day."""
+    return round(budget * day_fraction(now, pace))

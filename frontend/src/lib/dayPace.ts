@@ -35,3 +35,16 @@ export function paceValid(p: DayPace): boolean {
   ];
   return pairs.every(([a, b]) => /^\d\d:\d\d$/.test(a) && /^\d\d:\d\d$/.test(b) && toMin(a) < toMin(b));
 }
+
+// Mirrors snack_budget: snacks are the day's buffer. A meal's excess comes off at
+// once; a meal's leftover is added once its window has ended. Never below 0.
+export function snackBudget(now: Date, pace: DayPace, budgets: Record<MealSlot, number>,
+  eaten: Partial<Record<MealSlot, number>>): number {
+  const t = now.getHours() * 60 + now.getMinutes();
+  let total = budgets.snack ?? 0;
+  for (const meal of ["breakfast", "lunch", "dinner"] as const) {
+    const left = (budgets[meal] ?? 0) - (eaten[meal] ?? 0);
+    if (left < 0 || t >= toMin(pace[`${meal}_end`])) total += left;
+  }
+  return Math.max(0, Math.round(total));
+}

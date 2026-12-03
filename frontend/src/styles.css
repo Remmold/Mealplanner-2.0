@@ -3030,3 +3030,10 @@ input[type="checkbox"] {
 /* The pace tick on the calorie ring, with a paper halo so it reads over the arc. */
 .ring-tick-halo { stroke: var(--paper); stroke-width: 6; stroke-linecap: round; }
 .ring-tick { stroke: var(--ink); stroke-width: 3; stroke-linecap: round; }
+.pace-snack { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.pace-snack-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); font-size: 14px; color: var(--ink); }
+.pace-snack-track { position: relative; height: 8px; background: var(--cream-3); border-radius: var(--r-pill); }
+.pace-snack-fill { height: 100%; background: var(--sage); border-radius: var(--r-pill); }
+.pace-snack-over { background: var(--terracotta); }
+/* What the snack budget allows by now: same ink tick as on the ring. */
+.pace-snack-tick { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--paper); }

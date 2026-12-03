@@ -3,7 +3,7 @@ from datetime import time
 import pytest
 from pydantic import ValidationError
 
-from api.day_pace import DayPace, day_fraction, expected_kcal
+from api.day_pace import DayPace, day_fraction, expected_kcal, snack_allowed_now, snack_budget
 
 BUDGETS = {"breakfast": 676, "lunch": 811, "dinner": 947, "snack": 270}  # 2704/day
 P = DayPace()
@@ -40,3 +40,22 @@ def test_times_must_be_valid_and_in_order():
         DayPace(lunch_start="13:30", lunch_end="11:30")
     with pytest.raises(ValidationError):
         DayPace(day_end="24:00")
+
+
+B = {"breakfast": 676, "lunch": 811, "dinner": 947, "snack": 270}
+
+
+def test_snack_buffer_takes_meal_excess_at_once():
+    # 10:00: breakfast went 200 over; lunch not eaten yet doesn't count as saved.
+    assert snack_budget(time(10, 0), DayPace(), B, {"breakfast": 876}) == 70
+
+
+def test_snack_buffer_gets_leftovers_only_after_the_meal_window():
+    eaten = {"breakfast": 676, "lunch": 611}
+    assert snack_budget(time(13, 0), DayPace(), B, eaten) == 270  # lunch still on
+    assert snack_budget(time(13, 30), DayPace(), B, eaten) == 470  # lunch over: +200
+
+
+def test_snack_buffer_never_negative_and_spread_over_the_day():
+    assert snack_budget(time(20, 0), DayPace(), B, {"breakfast": 676, "lunch": 811, "dinner": 1500}) == 0
+    assert snack_allowed_now(time(14, 30), DayPace(), 400) == 200

@@ -18,9 +18,9 @@ from pydantic import BaseModel, Field, ValidationError
 from api import tracking as tr
 from api.agent_core.context import Proposal, ToolContext
 from api.auth import CurrentUser
+from api.day_pace import DayPace, day_fraction, expected_kcal, snack_allowed_now, snack_budget
 from api.db import user_tx
 from api.food_catalog import CustomFoodIn, FoodHit, resolve_food_key, valid_barcode
-from api.day_pace import DayPace, day_fraction, expected_kcal
 from api.food_parse import ParsedItem, ground_items
 from api.servings import UNITS, Food, grams_for, totals_for
 
@@ -161,6 +161,11 @@ async def get_food_day(ctx: ToolContext, day: str = "") -> str:
             where = "on pace" if abs(diff) < 50 else f"{abs(diff)} kcal {'ahead of' if diff > 0 else 'behind'} pace"
             lines.append(f"Day pace ({now:%H:%M}, {round(day_fraction(now, prof.day_pace) * 100)} % of the day "
                          f"gone): about {expected} kcal would be eaten by now on these meal times — {where}")
+            eaten = {sl: sum(e.totals.kcal for e in out.entries if e.slot == sl) for sl in SLOTS}
+            snacks = snack_budget(now, prof.day_pace, out.meal_targets, eaten)
+            lines.append(f"Snack buffer: {snacks} kcal for snacks today (normally {out.meal_targets.get('snack', 0)}; "
+                         f"meals' excess comes off it, finished meals' leftovers go onto it) — "
+                         f"{round(eaten['snack'])} eaten, {snack_allowed_now(now, prof.day_pace, snacks)} allowed by now")
     for slot in SLOTS:
         entries = [e for e in out.entries if e.slot == slot]
         kcal = round(sum(e.totals.kcal for e in entries))
