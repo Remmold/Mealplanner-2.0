@@ -1,4 +1,21 @@
-from api.nutrition_targets import bmr_mifflin, compute_targets, weeks_to_goal
+from api.nutrition_targets import bmr_mifflin, compute_targets, planning_weight, weeks_to_goal
+
+
+def test_planning_weight_ignores_a_single_dip():
+    w = planning_weight([170, 169.5, 165, 169.8, 169.3])
+    assert abs(w - (165 + 169.8 + 169.3) / 3) < 1e-9
+    assert w > 168
+
+
+def test_planning_weight_is_biased_low_not_latest():
+    w = planning_weight([172, 171, 170, 171.5])
+    assert abs(w - (171 + 170 + 171.5) / 3) < 1e-9
+
+
+def test_planning_weight_few_weighins_is_plain_mean():
+    assert planning_weight([]) is None
+    assert planning_weight([170]) == 170
+    assert planning_weight([170, 169.3]) == 169.65
 
 
 def test_bmr_mifflin_male_and_female():

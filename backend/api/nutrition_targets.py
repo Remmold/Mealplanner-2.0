@@ -41,6 +41,20 @@ class Targets:
     floored: bool
 
 
+def planning_weight(weights: list[float]) -> float | None:
+    """Weight the targets are built on, from the last 14 days of weigh-ins (oldest first).
+
+    The lowest mean of 3 consecutive weigh-ins: biased low so day-to-day water
+    swings never inflate the targets, but one odd reading can't set the value alone.
+    Under 3 weigh-ins, their plain mean.
+    """
+    if not weights:
+        return None
+    if len(weights) < 3:
+        return sum(weights) / len(weights)
+    return min(sum(weights[i : i + 3]) / 3 for i in range(len(weights) - 2))
+
+
 def bmr_mifflin(sex: Sex, weight_kg: float, height_cm: float, age: int) -> float:
     base = 10 * weight_kg + 6.25 * height_cm - 5 * age
     return base + 5 if sex == "male" else base - 161

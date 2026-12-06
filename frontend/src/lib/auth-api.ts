@@ -174,8 +174,9 @@ export interface AdminIngredient {
   subcategory: string | null;
 }
 
-export async function fetchAdminIngredients(q: string): Promise<AdminIngredient[]> {
-  const qs = new URLSearchParams({ q, limit: "100" }).toString();
+// The admin filters/groups/dedupes client-side, so it pulls the whole pantry once.
+export async function fetchAdminIngredients(q = ""): Promise<AdminIngredient[]> {
+  const qs = new URLSearchParams({ q, limit: "10000" }).toString();
   return ok<AdminIngredient[]>(await authFetch(`/admin/ingredients?${qs}`), "admin ingredients");
 }
 
@@ -186,6 +187,37 @@ export async function saveAdminIngredient(
   await ok<unknown>(
     await authFetch(`/admin/ingredients/${fdc_id}`, { method: "PUT", body: JSON.stringify(body) }),
     "save ingredient",
+  );
+}
+
+export interface AdminAlias {
+  alias_fdc_id: number;
+  alias_name: string | null;
+  canonical_fdc_id: number;
+  canonical_name: string | null;
+}
+
+export async function fetchAdminAliases(): Promise<AdminAlias[]> {
+  return ok<AdminAlias[]>(await authFetch("/admin/aliases"), "admin aliases");
+}
+
+export async function mergeAdminIngredient(
+  alias_fdc_id: number,
+  canonical_fdc_id: number,
+): Promise<void> {
+  await ok<unknown>(
+    await authFetch("/admin/ingredients/merge", {
+      method: "POST",
+      body: JSON.stringify({ alias_fdc_id, canonical_fdc_id }),
+    }),
+    "merge ingredient",
+  );
+}
+
+export async function unmergeAdminIngredient(alias_fdc_id: number): Promise<void> {
+  await ok<unknown>(
+    await authFetch(`/admin/aliases/${alias_fdc_id}`, { method: "DELETE" }),
+    "unmerge ingredient",
   );
 }
 

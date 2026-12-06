@@ -15,6 +15,7 @@ export const mealplanEn = {
     cookBags_one: "cook · {{count}} bag",
     cookBags_other: "cook · {{count}} bags",
     more: "+{{count}} more",
+    justMe: "just me",
   },
 
   day: {
@@ -23,6 +24,9 @@ export const mealplanEn = {
     cookedHere_one: "cooked here · makes {{count}} lunch bag",
     cookedHere_other: "cooked here · makes {{count}} lunch bags",
     portions: "portions",
+    eating: "Eating tonight:",
+    both: "Both of us",
+    justMe: "Just me",
     viewRecipe: "View recipe",
     addAnotherDinner: "add another dinner",
   },
@@ -151,6 +155,7 @@ export const mealplanSv: typeof mealplanEn = {
     cookBags_one: "laga · {{count}} låda",
     cookBags_other: "laga · {{count}} lådor",
     more: "+{{count}} till",
+    justMe: "bara jag",
   },
 
   day: {
@@ -159,6 +164,9 @@ export const mealplanSv: typeof mealplanEn = {
     cookedHere_one: "lagas här · ger {{count}} lunchlåda",
     cookedHere_other: "lagas här · ger {{count}} lunchlådor",
     portions: "portioner",
+    eating: "Äter ikväll:",
+    both: "Vi båda",
+    justMe: "Bara jag",
     viewRecipe: "Visa recept",
     addAnotherDinner: "lägg till en middag till",
   },

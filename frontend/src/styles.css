@@ -1238,6 +1238,23 @@ table.table tr:last-child td { border-bottom: none; }
   background: var(--sage-soft);
   border-radius: var(--r-sm);
 }
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  background: var(--cream-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+.section-head:hover { border-color: var(--taupe-3); }
+.section-head .chev { transition: transform 0.15s ease; flex-shrink: 0; }
+.section-head .chev.open { transform: rotate(90deg); }
 .gap-2 { gap: var(--space-2); }
 .gap-3 { gap: var(--space-3); }
 .gap-4 { gap: var(--space-4); }
@@ -2734,9 +2751,27 @@ input[type="checkbox"] {
   .cookbook-chapter-title-page { font-size: 30px; }
   .cookbook-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
 
-  /* Explore deck: fit the viewport instead of a fixed 560px stage. */
-  .explore-stage { height: min(560px, 72vh); max-width: 100%; }
-  .explore-card-image { height: 200px; }
+  /* Explore deck: go full-bleed and near-full-height so swiping owns the
+     screen instead of sitting in a gutter-margined 560px box. The hero is
+     dropped here to hand its vertical space to the deck. */
+  .explore-page .hero { display: none; }
+  .explore-stage {
+    max-width: none;
+    width: auto;
+    /* cancel .content's side padding so the deck reaches both screen edges */
+    margin-left: calc(-1 * var(--space-4));
+    margin-right: calc(-1 * var(--space-4));
+    /* fill the viewport, leaving room for the filter row above and the action
+       buttons + bottom tab-bar below */
+    height: calc(100dvh - 260px);
+    min-height: 320px;
+  }
+  .explore-card {
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+  }
+  .explore-card-image { height: 40%; }
 
   /* Cook mode: smaller padding + type for narrow screens. */
   .cook-shell { padding: var(--space-4); }
@@ -2774,6 +2809,12 @@ input[type="checkbox"] {
   .brand-tag { display: none; }
   .content { padding: var(--space-3); }
   .cookbook-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+
+  /* Keep the deck full-bleed against the narrower content padding. */
+  .explore-stage {
+    margin-left: calc(-1 * var(--space-3));
+    margin-right: calc(-1 * var(--space-3));
+  }
 }
 
 /* ---------------------------------------------------------------------------

@@ -636,6 +636,43 @@ export async function mealsShoppingList(
   return res.json();
 }
 
+export interface DayEaters { plan_date: string; eaters: number }
+
+/** Nights with an explicit headcount; every other night defaults to both of us. */
+export async function fetchDayEaters(start: string, end: string): Promise<DayEaters[]> {
+  const qs = new URLSearchParams({ start, end }).toString();
+  const res = await authFetch(`/meals/eaters?${qs}`);
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+/** Sets a night's headcount and resizes that night's dinners to match. */
+export async function setDayEaters(plan_date: string, eaters: number): Promise<DayEaters> {
+  const res = await authFetch(`/meals/eaters`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ plan_date, eaters }),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchShoppingChecks(rangeKey: string): Promise<number[]> {
+  const qs = new URLSearchParams({ range_key: rangeKey }).toString();
+  const res = await authFetch(`/shopping-lists/checks?${qs}`);
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+export async function setShoppingCheck(rangeKey: string, fdcId: number, checked: boolean): Promise<void> {
+  const res = await authFetch(`/shopping-lists/checks`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ range_key: rangeKey, fdc_id: fdcId, checked }),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+}
+
 export interface MealPlan {
   id: string;
   household_id: string;

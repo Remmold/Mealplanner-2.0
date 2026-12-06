@@ -27,13 +27,15 @@ import Journey from "./components/Journey";
 
 type Tab = "today" | "journey" | "plan" | "recipe" | "explore" | "shopping" | "profile" | "admin";
 
-// Calorie tracking (Today) is the primary surface. Plan, recipes, explore and
-// shopping are hidden from the nav but kept routable (deep links + chat
-// navigation still reach them) — dormant, not deleted.
+// Calorie tracking (Today) is the primary surface, with the week plan (and its
+// shared shopping list) next to it. Recipes, explore and the manual shopping
+// tab are hidden from the nav but kept routable (deep links + chat navigation
+// still reach them) — dormant, not deleted.
 // `labelKey` is a const i18n key so the typed t() accepts it directly.
 const TABS = [
   { id: "today",      labelKey: "nav.today" },
   { id: "journey",    labelKey: "nav.journey" },
+  { id: "plan",       labelKey: "nav.plan" },
   { id: "profile",    labelKey: "nav.household" },
 ] as const satisfies { id: Tab; labelKey: string }[];
 

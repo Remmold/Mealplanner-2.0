@@ -7,7 +7,8 @@ import math
 from collections import defaultdict
 
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, user_tx
@@ -272,6 +273,49 @@ async def _template_item_out(
         display_unit=display_unit,
         note=note,
     )
+
+
+class ShoppingCheckIn(BaseModel):
+    range_key: str = Field(min_length=1, max_length=40)
+    fdc_id: int
+    checked: bool
+
+
+@router.get("/checks", response_model=list[int])
+async def list_checks(
+    range_key: str = Query(..., min_length=1, max_length=40),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """fdc_ids ticked off on the list for this date range, by anyone in the household."""
+    async with user_tx(user) as conn:
+        rows = await conn.fetch(
+            "SELECT fdc_id FROM hearth.shopping_checks WHERE range_key = $1", range_key
+        )
+    return [r["fdc_id"] for r in rows]
+
+
+@router.put("/checks", status_code=204)
+async def set_check(
+    body: ShoppingCheckIn,
+    user: CurrentUser = Depends(get_current_user),
+    household_id: str = Depends(get_current_household_id),
+):
+    async with user_tx(user) as conn:
+        if body.checked:
+            await conn.execute(
+                """
+                INSERT INTO hearth.shopping_checks (household_id, range_key, fdc_id, checked_by)
+                VALUES ($1::uuid, $2, $3, $4::uuid)
+                ON CONFLICT (household_id, range_key, fdc_id)
+                DO UPDATE SET checked_by = EXCLUDED.checked_by, checked_at = now()
+                """,
+                household_id, body.range_key, body.fdc_id, user.user_id,
+            )
+        else:
+            await conn.execute(
+                "DELETE FROM hearth.shopping_checks WHERE range_key = $1 AND fdc_id = $2",
+                body.range_key, body.fdc_id,
+            )
 
 
 @router.get("/template", response_model=list[ShoppingTemplateItemOut])

@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { BookOpen, Check, ChefHat, ChevronLeft, ChevronRight, Plus, Sandwich, Save, ShoppingCart, Sparkles, X } from "lucide-react";
+import { BookOpen, Check, ChefHat, ChevronLeft, ChevronRight, Plus, Sandwich, Save, ShoppingCart, Sparkles, User, Users, X } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   fetchMeals,
+  fetchDayEaters,
+  setDayEaters,
+  fetchShoppingChecks,
+  setShoppingCheck,
   createMeal,
   updateMeal,
   deleteMeal,
@@ -116,11 +120,12 @@ export default function MealPlan({
   const [pickerQuery, setPickerQuery] = useState("");
 
   const [shopping, setShopping] = useState<ShoppingList | null>(null);
-  // fdc_ids ticked off on the current list. Persisted per-device, keyed by the
-  // shopping date-range (see SHOP_CHECKS_KEY), so checking items off survives
-  // reloads / closing the plan — useful while actually shopping.
-  const SHOP_CHECKS_KEY = "mealplanner.mealplanShopChecks.v1";
+  // fdc_ids ticked off on the current list. Stored on the server per household and
+  // date range, so both of you see each other's ticks while shopping.
   const [shopChecked, setShopChecked] = useState<Set<number>>(new Set());
+  const [shopKey, setShopKey] = useState("");
+  // Nights with an explicit headcount (1 = just me); the rest default to both.
+  const [eaters, setEaters] = useState<Record<string, number>>({});
   const [shoppingBusy, setShoppingBusy] = useState(false);
   // "Shopping list…" range picker (mirrors the AI wizard's date step, but just
   // consolidates the meals already on the calendar for the chosen days).
@@ -199,8 +204,12 @@ export default function MealPlan({
   const reloadMeals = useCallback(async (start: string, end: string) => {
     setBusy(true);
     try {
-      const list = await fetchMeals(start, end);
+      const [list, nights] = await Promise.all([
+        fetchMeals(start, end),
+        fetchDayEaters(start, end).catch(() => []),
+      ]);
       setMeals(list);
+      setEaters(Object.fromEntries(nights.map((n) => [n.plan_date, n.eaters])));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -267,11 +276,27 @@ export default function MealPlan({
         recipe_id: recipe.id,
         plan_date: date,
         slot,
-        portions: recipe.servings,
+        portions: slot === "dinner" ? eatersOn(date) : recipe.servings,
       });
       setMeals((prev) => [...prev, saved]);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function eatersOn(date: string): number {
+    return eaters[date] ?? 2;
+  }
+
+  async function changeEaters(date: string, count: number) {
+    setEaters((prev) => ({ ...prev, [date]: count }));
+    setMeals((prev) => prev.map((m) =>
+      m.plan_date === date && m.slot === "dinner" && !m.source_entry_id ? { ...m, portions: count } : m,
+    ));
+    try { await setDayEaters(date, count); }
+    catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      void reloadMeals(gridStart, gridEnd);
     }
   }
 
@@ -319,14 +344,10 @@ export default function MealPlan({
     setShoppingBusy(true);
     setError("");
     try {
+      const key = `${start}_${end}`;
       setShopping(await mealsShoppingList(start, end));
-      // Restore any items already ticked off for this exact date range.
-      try {
-        const all = JSON.parse(localStorage.getItem(SHOP_CHECKS_KEY) || "{}");
-        setShopChecked(new Set<number>(all[`${start}_${end}`] ?? []));
-      } catch {
-        setShopChecked(new Set());
-      }
+      setShopKey(key);
+      setShopChecked(new Set(await fetchShoppingChecks(key).catch(() => [])));
     } catch (e) {
       setShopping(null);
       setError(e instanceof Error ? e.message : String(e));
@@ -335,22 +356,28 @@ export default function MealPlan({
     }
   }
 
-  // Toggle an item's checked state and persist it per-device for this date range.
   function toggleShopChecked(fdcId: number) {
+    const nowChecked = !shopChecked.has(fdcId);
     setShopChecked((prev) => {
       const next = new Set(prev);
-      if (next.has(fdcId)) next.delete(fdcId);
-      else next.add(fdcId);
-      try {
-        const all = JSON.parse(localStorage.getItem(SHOP_CHECKS_KEY) || "{}");
-        all[`${shopStart}_${shopEnd}`] = [...next];
-        localStorage.setItem(SHOP_CHECKS_KEY, JSON.stringify(all));
-      } catch {
-        /* ignore quota / serialization errors */
-      }
+      if (nowChecked) next.add(fdcId);
+      else next.delete(fdcId);
       return next;
     });
+    setShoppingCheck(shopKey, fdcId, nowChecked).catch((e) => {
+      setError(e instanceof Error ? e.message : String(e));
+      fetchShoppingChecks(shopKey).then((ids) => setShopChecked(new Set(ids))).catch(() => {});
+    });
   }
+
+  // Pick up the other person's ticks while the list is open in the shop.
+  useEffect(() => {
+    if (!shopOpen || !shopping || !shopKey) return;
+    const id = window.setInterval(() => {
+      fetchShoppingChecks(shopKey).then((ids) => setShopChecked(new Set(ids))).catch(() => {});
+    }, 8000);
+    return () => window.clearInterval(id);
+  }, [shopOpen, shopping, shopKey]);
 
   function openShopping(start: string = TODAY_MONDAY, end: string = addDays(TODAY_MONDAY, 6)) {
     setShopStart(start);
@@ -640,6 +667,9 @@ export default function MealPlan({
                     ) : dinner.lunch_bags > 0 ? (
                       <div className="cell-tag"><ChefHat size={11} /> {t("mealplan.cell.cookBags", { count: dinner.lunch_bags })}</div>
                     ) : null}
+                    {eaters[date] === 1 && (
+                      <div className="cell-tag"><User size={11} /> {t("mealplan.cell.justMe")}</div>
+                    )}
                     {cellMeals.length > 1 && (
                       <div className="month-cell-more">{t("mealplan.cell.more", { count: cellMeals.length - 1 })}</div>
                     )}
@@ -669,6 +699,15 @@ export default function MealPlan({
                 >
                   <ShoppingCart size={12} /> {t("mealplan.day.weekShopping")}
                 </Button>
+              </div>
+              <div className="row gap-2 items-center mt-3">
+                <span className="tiny muted">{t("mealplan.day.eating")}</span>
+                <Chip active={eatersOn(selectedDay) >= 2} onClick={() => changeEaters(selectedDay, 2)}>
+                  <Users size={12} /> {t("mealplan.day.both")}
+                </Chip>
+                <Chip active={eatersOn(selectedDay) === 1} onClick={() => changeEaters(selectedDay, 1)}>
+                  <User size={12} /> {t("mealplan.day.justMe")}
+                </Chip>
               </div>
               <div className="col gap-2 mt-3">
                 {dayMeals.map((m) => (

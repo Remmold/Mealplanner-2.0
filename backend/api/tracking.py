@@ -30,7 +30,7 @@ from api import kcal_budget as kb
 from api.day_pace import DayPace
 from api.nutrition_targets import (
     ACTIVITY_FACTOR, KCAL_FLOOR, Activity, Sex, bmr_mifflin, compute_targets, meal_targets,
-    weeks_to_goal,
+    planning_weight, weeks_to_goal,
 )
 from api.servings import Food, Totals, as_whole_units, edited_food, grams_for, sum_totals, totals_for
 
@@ -163,9 +163,21 @@ async def _latest_weight(conn, on_or_before: date) -> float | None:
     return float(v) if v is not None else None
 
 
+async def _planning_weight(conn, on: date) -> float | None:
+    rows = await conn.fetch(
+        "SELECT weight_kg FROM hearth.weight_log WHERE logged_on <= $1 AND logged_on > $2 "
+        "ORDER BY logged_on",
+        on,
+        on - timedelta(days=14),
+    )
+    return planning_weight([float(r["weight_kg"]) for r in rows])
+
+
 async def _load_profile(conn, on: date) -> BodyProfileOut:
     prof, adjust = await _profile_row(conn)
-    out = _with_targets(prof, await _latest_weight(conn, on), on, adjust)
+    out = _with_targets(
+        prof, await _latest_weight(conn, on), on, adjust, await _planning_weight(conn, on),
+    )
     pace = await conn.fetchval("SELECT day_pace FROM hearth.body_profiles WHERE user_id = auth.uid()")
     out.day_pace = DayPace(**pace) if pace else None
     return out
@@ -191,16 +203,19 @@ async def _profile_row(conn) -> tuple[BodyProfileIn, int]:
 
 def _with_targets(
     prof: BodyProfileIn, weight: float | None, on: date, tdee_adjust: int = 0,
+    plan_weight: float | None = None,
 ) -> BodyProfileOut:
     """Targets are never stored: every read recomputes them from the profile,
     the latest weigh-in on or before `on`, the age that year and the calibration
     from accepted check-ins, so they follow each new weight and each settings
-    change (and the preview uses the same path, so the form can't disagree with Today)."""
+    change (and the preview uses the same path, so the form can't disagree with Today).
+    `plan_weight` (the smoothed planning weight) drives the targets; it falls back to `weight`."""
     out = BodyProfileOut(**prof.model_dump(), current_weight_kg=weight, tdee_adjust_kcal=tdee_adjust)
-    if prof.sex and prof.birth_year and prof.height_cm and weight:
+    plan_weight = plan_weight or weight
+    if prof.sex and prof.birth_year and prof.height_cm and plan_weight:
         t = compute_targets(
             sex=prof.sex,
-            weight_kg=weight,
+            weight_kg=plan_weight,
             height_cm=prof.height_cm,
             age=on.year - prof.birth_year,
             activity=prof.activity,
@@ -211,7 +226,7 @@ def _with_targets(
         )
         out.targets = TargetsOut(**t.__dict__)
         out.meal_targets = meal_targets(t.kcal)
-        out.weeks_to_goal = weeks_to_goal(weight, prof.goal_weight_kg, prof.weekly_loss_kg)
+        out.weeks_to_goal = weeks_to_goal(plan_weight, prof.goal_weight_kg, prof.weekly_loss_kg)
     return out
 
 
@@ -418,7 +433,8 @@ async def _targets_by_day(conn, days: list[date]) -> dict[date, int | None]:
     for d in days:
         ref = min(d, today)
         w = next((kg for day, kg in reversed(weights) if day <= ref), None)
-        t = _with_targets(prof, w, ref, adjust).targets
+        recent = [kg for day, kg in weights if ref - timedelta(days=14) < day <= ref]
+        t = _with_targets(prof, w, ref, adjust, planning_weight(recent)).targets
         out[d] = t.kcal if t else None
     return out
 

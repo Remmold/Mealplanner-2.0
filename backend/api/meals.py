@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, user_tx
@@ -212,6 +212,65 @@ async def delete_meal(
         )
     if result.endswith(" 0"):
         raise HTTPException(404, "Meal not found")
+
+
+# ----------------------------------------------------------------------------
+# Per-night headcount — "both" (2) or "just me" (1)
+# ----------------------------------------------------------------------------
+
+
+class DayEatersOut(BaseModel):
+    plan_date: str
+    eaters: int
+
+
+class DayEatersIn(BaseModel):
+    plan_date: date
+    eaters: int = Field(ge=1, le=10)
+
+
+@router.get("/eaters", response_model=list[DayEatersOut])
+async def list_day_eaters(
+    start: date = Query(...),
+    end:   date = Query(...),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Nights whose headcount was set explicitly; every other night is the household default."""
+    async with user_tx(user) as conn:
+        rows = await conn.fetch(
+            "SELECT plan_date, eaters FROM hearth.day_eaters "
+            "WHERE plan_date BETWEEN $1::date AND $2::date ORDER BY plan_date",
+            start, end,
+        )
+    return [DayEatersOut(plan_date=r["plan_date"].isoformat(), eaters=r["eaters"]) for r in rows]
+
+
+@router.put("/eaters", response_model=DayEatersOut)
+async def set_day_eaters(
+    body: DayEatersIn,
+    user: CurrentUser = Depends(get_current_user),
+    household_id: str = Depends(get_current_household_id),
+):
+    """Set a night's headcount and resize that night's dinners to match.
+
+    Lunch-bag copies (source_entry_id set) keep their own portions: they are
+    leftovers of a cook, not a dinner anyone is eating that night.
+    """
+    async with user_tx(user) as conn:
+        await conn.execute(
+            """
+            INSERT INTO hearth.day_eaters (household_id, plan_date, eaters)
+            VALUES ($1::uuid, $2::date, $3)
+            ON CONFLICT (household_id, plan_date) DO UPDATE SET eaters = EXCLUDED.eaters
+            """,
+            household_id, body.plan_date, body.eaters,
+        )
+        await conn.execute(
+            "UPDATE hearth.meal_plan_entries SET portions = $2 "
+            "WHERE plan_date = $1::date AND slot = 'dinner' AND source_entry_id IS NULL",
+            body.plan_date, body.eaters,
+        )
+    return DayEatersOut(plan_date=body.plan_date.isoformat(), eaters=body.eaters)
 
 
 # ----------------------------------------------------------------------------

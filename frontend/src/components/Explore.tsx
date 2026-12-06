@@ -195,7 +195,7 @@ export default function Explore() {
 
   // Cards behind the top one — visible as a "deck" hint.
   return (
-    <div className="col gap-4">
+    <div className="col gap-4 explore-page">
       <div className="hero">
         <h1>{t("explore.heroTitle")}</h1>
         <p>{t("explore.heroIntro")}</p>
