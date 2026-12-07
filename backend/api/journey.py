@@ -117,6 +117,53 @@ def expected_line(
     return out
 
 
+@dataclass(frozen=True)
+class WeekBalance:
+    week_start: date
+    net: int
+    logged_days: int
+
+
+@dataclass(frozen=True)
+class EnergyBalance:
+    banked: int          # kcal under burn, summed over days that ended under burn
+    given_back: int      # kcal over burn, summed over the off days
+    net: int             # banked - given_back
+    logged_days: int
+    unlogged_days: int
+    off_days: int
+    weeks: list[WeekBalance]
+
+
+def energy_balance(
+    expected: list[Point], intake_by_day: dict[date, float],
+    burn_at: Callable[[float], float], today: date,
+) -> EnergyBalance:
+    """Burn minus intake from the first weigh-in up to yesterday, on logged days only.
+    Off days subtract from the total but never erase the days that went well, so
+    `banked` and `given_back` are kept apart. `expected[i]` is the predicted
+    weight at the start of its day, which is what that day's burn depends on."""
+    banked = given_back = off_days = logged = unlogged = 0
+    per_week: dict[date, list[int]] = {}
+    for p in expected:
+        if p.day >= today:
+            break
+        intake = intake_by_day.get(p.day)
+        if intake is None:
+            unlogged += 1
+            continue
+        diff = round(burn_at(p.kg) - intake)
+        logged += 1
+        if diff >= 0:
+            banked += diff
+        else:
+            given_back -= diff
+            off_days += 1
+        per_week.setdefault(p.day - timedelta(days=p.day.weekday()), []).append(diff)
+    weeks = [WeekBalance(w, sum(v), len(v)) for w, v in sorted(per_week.items())]
+    return EnergyBalance(banked, given_back, banked - given_back, logged, unlogged, off_days, weeks)
+
+
 def project_to_goal(
     start: Point,
     goal_kg: float | None,

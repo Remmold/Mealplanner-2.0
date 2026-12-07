@@ -126,6 +126,21 @@ export const journeyEn = {
   celebrateMore_one: "and {{count}} more",
   celebrateMore_other: "and {{count}} more",
   celebrateOpen: "Open the passport",
+
+  // Energy balance since the start
+  balanceTitle: "Since you started",
+  balanceAhead: "kcal ahead of your burn",
+  balanceBehind: "kcal behind your burn",
+  balanceKg: "≈ {{kg}} kg of body fat",
+  balanceBanked: "Your good days banked {{banked}} kcal.",
+  balanceOff_one: "{{count}} off day gave back {{given}} of it. One day doesn't undo the rest.",
+  balanceOff_other: "{{count}} off days gave back {{given}} of it. Days like that don't undo the rest.",
+  balanceRecover_one: "Your off days are ahead for now, but it's only about {{count}} good day to get back in front.",
+  balanceRecover_other: "Your off days are ahead for now, but it's only about {{count}} good days to get back in front.",
+  balanceUnlogged: "{{n}} unlogged days aren't counted either way.",
+  balanceWeeks: "Net per week",
+  balanceChartAria: "Net kcal per week since the start",
+  balanceExplain: "Burn minus what you logged, day by day. Unlogged days and today are left out.",
 };
 
 export const journeySv: typeof journeyEn = {
@@ -249,4 +264,18 @@ export const journeySv: typeof journeyEn = {
   celebrateMore_one: "och {{count}} till",
   celebrateMore_other: "och {{count}} till",
   celebrateOpen: "Öppna passet",
+
+  balanceTitle: "Sedan du startade",
+  balanceAhead: "kcal före din förbränning",
+  balanceBehind: "kcal efter din förbränning",
+  balanceKg: "≈ {{kg}} kg kroppsfett",
+  balanceBanked: "Dina bra dagar sparade {{banked}} kcal.",
+  balanceOff_one: "{{count}} kassadag gav tillbaka {{given}} av det. En dag river inte ner resten.",
+  balanceOff_other: "{{count}} kassadagar gav tillbaka {{given}} av det. Såna dagar river inte ner resten.",
+  balanceRecover_one: "Dina kassadagar leder just nu, men det är bara ungefär {{count}} bra dag som krävs för att ta ledningen igen.",
+  balanceRecover_other: "Dina kassadagar leder just nu, men det är bara ungefär {{count}} bra dagar som krävs för att ta ledningen igen.",
+  balanceUnlogged: "{{n}} ologgade dagar räknas varken åt det ena eller andra hållet.",
+  balanceWeeks: "Netto per vecka",
+  balanceChartAria: "Netto-kcal per vecka sedan starten",
+  balanceExplain: "Förbränning minus det du loggat, dag för dag. Ologgade dagar och idag är undantagna.",
 };

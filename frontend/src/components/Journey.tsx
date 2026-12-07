@@ -7,6 +7,7 @@ import {
 } from "../api";
 import JourneyChart, { type JourneyRange } from "./JourneyChart";
 import KcalHistoryCard from "./KcalHistoryCard";
+import BalanceCard from "./journey/BalanceCard";
 import JourneyRoute from "./journey/JourneyRoute";
 import PostcardCard from "./journey/PostcardCard";
 import StampPass from "./journey/StampPass";
@@ -121,6 +122,7 @@ export default function Journey() {
 
       {data.motivation && <JourneyRoute journey={data} />}
       {data.motivation?.postcard && <PostcardCard card={data.motivation.postcard} stamps={data.motivation.stamps} />}
+      {data.balance && <BalanceCard b={data.balance} />}
       {data.motivation && <StreaksCard m={data.motivation} />}
       {data.motivation && <StampPass stamps={data.motivation.stamps} />}
 

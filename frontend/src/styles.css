@@ -3118,6 +3118,17 @@ input[type="checkbox"] {
 .streak-label { font-size: 13px; color: var(--taupe); }
 .streak-best { font-size: 12px; color: var(--taupe-2); margin-top: var(--space-1); }
 .streak-nudge { padding: var(--space-2) var(--space-3); border-left: 3px solid var(--honey); background: var(--honey-soft); border-radius: var(--r-sm); font-size: 14px; }
+.balance-total { display: flex; flex-direction: column; align-items: flex-start; }
+.balance-n { font-family: var(--font-serif); font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums; }
+.balance-ahead { color: var(--sage-dark); }
+.balance-behind { color: var(--terracotta); }
+.balance-label { font-size: 13px; color: var(--taupe); }
+.balance-kg { font-size: 13px; color: var(--ink); margin-top: var(--space-1); }
+.balance-note { padding: var(--space-2) var(--space-3); border-left: 3px solid var(--sage); background: var(--sage-soft); border-radius: var(--r-sm); font-size: 14px; }
+.balance-chart { width: 100%; max-width: 420px; height: auto; }
+.balance-axis { stroke: var(--line-strong); stroke-width: 1; }
+.balance-bar-ahead { fill: var(--sage); }
+.balance-bar-behind { fill: var(--terracotta); }
 .records { display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-4); margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--line); font-size: 14px; }
 .records dt { color: var(--taupe); }
 .records dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }

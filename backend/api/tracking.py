@@ -859,6 +859,23 @@ class MotivationOut(BaseModel):
     postcard: PostcardOut | None
 
 
+class WeekBalanceOut(BaseModel):
+    week_start: str
+    net: int
+    logged_days: int
+
+
+class EnergyBalanceOut(BaseModel):
+    banked: int
+    given_back: int
+    net: int
+    net_kg: float
+    logged_days: int
+    unlogged_days: int
+    off_days: int
+    weeks: list[WeekBalanceOut]
+
+
 class JourneyOut(BaseModel):
     start: PointOut | None
     goal_kg: float | None
@@ -879,6 +896,7 @@ class JourneyOut(BaseModel):
     projected_goal_date: str | None
     checkin: CheckinOut | None
     motivation: MotivationOut | None = None
+    balance: EnergyBalanceOut | None = None
 
 
 class CalibrationIn(BaseModel):
@@ -955,6 +973,14 @@ async def _journey(conn, today: date) -> JourneyOut:
     expected = jy.expected_line(start, today, intake, burn, target)
     projection = jy.project_to_goal(expected[-1], prof.goal_weight_kg, burn, target)
     out.expected, out.projection = [_pt(p) for p in expected], [_pt(p) for p in projection]
+    bal = jy.energy_balance(expected, intake, burn, today)
+    out.balance = EnergyBalanceOut(
+        banked=bal.banked, given_back=bal.given_back, net=bal.net,
+        net_kg=round(bal.net / jy.KCAL_PER_KG, 2), logged_days=bal.logged_days,
+        unlogged_days=bal.unlogged_days, off_days=bal.off_days,
+        weeks=[WeekBalanceOut(week_start=w.week_start.isoformat(), net=w.net, logged_days=w.logged_days)
+               for w in bal.weeks],
+    )
     if prof.goal_weight_kg is not None and projection[-1].kg <= prof.goal_weight_kg:
         out.projected_goal_date = projection[-1].day.isoformat()
     out.formula_burn, out.calibrated_burn = round(formula(now_kg)), round(burn(now_kg))

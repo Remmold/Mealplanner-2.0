@@ -1188,6 +1188,17 @@ export interface JourneyCheckin {
   current_target_kcal: number | null;
   suggested_target_kcal: number | null;
 }
+// Burn minus intake on logged days since the first weigh-in; off days never erase banked days.
+export interface JourneyBalance {
+  banked: number;
+  given_back: number;
+  net: number;
+  net_kg: number;
+  logged_days: number;
+  unlogged_days: number;
+  off_days: number;
+  weeks: { week_start: string; net: number; logged_days: number }[];
+}
 export interface Journey {
   start: JourneyPoint | null;
   goal_kg: number | null;
@@ -1208,6 +1219,7 @@ export interface Journey {
   projected_goal_date: string | null;
   checkin: JourneyCheckin | null;
   motivation: JourneyMotivation | null;
+  balance: JourneyBalance | null;
 }
 // Stamps (earned once, dated), streaks, records and last week's postcard.
 export interface JourneyStamp {

@@ -50,6 +50,28 @@ def test_a_lighter_body_burns_less_in_the_prediction():
     assert last_week < first_week
 
 
+def test_off_days_are_kept_apart_from_what_was_banked():
+    from api.journey import energy_balance
+
+    burn = lambda w: 3000  # noqa: E731
+    intake = {days(0): 2000, days(1): 2000, days(2): 3500, days(4): 2500}
+    expected = expected_line(Point(D0, 170), days(6), intake, burn, lambda w: 2500)
+    b = energy_balance(expected, intake, burn, today=days(5))
+    assert (b.banked, b.given_back, b.net) == (2500, 500, 2000)
+    assert (b.logged_days, b.unlogged_days, b.off_days) == (4, 1, 1)  # day 3 unlogged, today excluded
+    assert [(w.week_start, w.net) for w in b.weeks] == [(D0, 2000)]
+
+
+def test_balance_splits_into_calendar_weeks_and_ignores_today():
+    from api.journey import energy_balance
+
+    intake = {days(i): 2500 for i in range(10)}
+    expected = expected_line(Point(D0, 170), days(10), intake, lambda w: 3000, lambda w: 2500)
+    b = energy_balance(expected, intake, lambda w: 3000, today=days(9))
+    assert [(w.week_start, w.net) for w in b.weeks] == [(D0, 3500), (days(7), 1000)]
+    assert b.net == 4500
+
+
 def test_projection_eating_to_target_reaches_the_goal_at_the_pace():
     from api.journey import project_to_goal
 
