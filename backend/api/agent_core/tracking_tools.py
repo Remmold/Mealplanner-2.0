@@ -333,7 +333,7 @@ async def get_week_budget(ctx: ToolContext, day: str = "") -> str:
     is one budget, so kcal over or under target on earlier days is spread over the
     days left. Shows each day's normal and adjusted target and what was eaten, the
     balance carried into the day, and the day's catch-up target (never below the safe
-    floor, never above +25 %). Unlogged past days count as eaten at target."""
+    floor, never above the normal target). Unlogged past days count as eaten at target."""
     try:
         w = await tr.get_week(_parse_day(day), ctx.user)
     except Exception as e:  # noqa: BLE001
@@ -351,7 +351,7 @@ async def get_week_budget(ctx: ToolContext, day: str = "") -> str:
         if w.floor_limited:
             lines.append(f"Held at the safe minimum; {abs(w.unabsorbed)} kcal can't be caught up this week.")
         if w.cap_limited:
-            lines.append(f"Capped at +25 %; {w.unabsorbed} saved kcal won't be used this week.")
+            lines.append(f"Saved kcal aren't added to later days; {w.unabsorbed} saved kcal won't be used this week.")
     return "\n".join(lines)
 
 

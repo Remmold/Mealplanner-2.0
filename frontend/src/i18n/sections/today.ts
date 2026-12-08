@@ -156,7 +156,7 @@ export const todayEn = {
   weekAimThen: "That day's target was {{kcal}} kcal (normally {{base}}), spread over {{days}} days.",
   weekAimNormal: "Today's target is your normal {{kcal}} kcal.",
   weekFloor: "Held at the safe minimum: {{kcal}} kcal can't be caught up this week. Next week starts fresh on Monday.",
-  weekCap: "At most +25 % a day: {{kcal}} saved kcal won't be used this week.",
+  weekCap: "A good day doesn't add to later days: {{kcal}} saved kcal won't be spent this week.",
   adjustedNote: "Adjusted for the week · normally {{kcal}} kcal",
 
   // Goal / profile
@@ -346,7 +346,7 @@ export const todaySv: typeof todayEn = {
   weekAimThen: "Den dagens mål var {{kcal}} kcal (normalt {{base}}), utslaget på {{days}} dagar.",
   weekAimNormal: "Dagens mål är ditt vanliga {{kcal}} kcal.",
   weekFloor: "Hålls på den säkra miniminivån: {{kcal}} kcal går inte att ta igen den här veckan. Nästa vecka börjar om på måndag.",
-  weekCap: "Högst +25 % per dag: {{kcal}} sparade kcal används inte den här veckan.",
+  weekCap: "En bra dag ger inte mer åt senare dagar: {{kcal}} sparade kcal används inte den här veckan.",
   adjustedNote: "Justerat för veckan · normalt {{kcal}} kcal",
 
   goalTitle: "Ditt mål",

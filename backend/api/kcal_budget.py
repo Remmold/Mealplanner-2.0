@@ -1,17 +1,18 @@
 """Weekly kcal budget ("calorie banking"), pure functions, no I/O.
 
 The week (Monday–Sunday) is one budget: the sum of each day's normal target.
-What the earlier days of the week saved or overspent is spread over the days
-that are left, so an over-indulgent Tuesday is caught up by slightly smaller
-targets for the rest of the week, and a light Monday can be spent later.
+What the earlier days of the week overspent is spread over the days that are
+left, so an over-indulgent Tuesday is caught up by slightly smaller targets for
+the rest of the week. A good day is never paid out: a light Monday doesn't raise
+later targets, because the normal target already holds the planned deficit.
 
 - Only days BEFORE the day in question count, so a day's adjusted target stays
   fixed while you eat (the ring counts that day's food against it).
 - Unlogged past days count as eaten-at-target: a forgotten day neither creates
   nor hides a gap (the journey forecast makes the same assumption).
-- Never below the sex's safe floor, never above CAP_RATIO × the normal target.
-  What can't be absorbed within the week is reported, not carried over: every
-  Monday starts clean.
+- Never below the sex's safe floor, never above the normal target. What can't be
+  absorbed within the week (or what was saved) is reported, not carried over:
+  every Monday starts clean.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-CAP_RATIO = 1.25
+CAP_RATIO = 1.0  # saved kcal are never paid out: a day's target is at most its normal one
 
 
 @dataclass(frozen=True)

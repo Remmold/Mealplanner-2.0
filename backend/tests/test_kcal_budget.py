@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 
-from api.kcal_budget import CAP_RATIO, week_budget
+from api.kcal_budget import week_budget
 
 MON = date(2026, 12, 7)
 
@@ -25,10 +25,16 @@ def test_todays_own_food_does_not_move_todays_target():
     assert a.adjusted == b.adjusted and b.eaten_so_far == 8300
 
 
-def test_saving_up_raises_later_days_but_only_up_to_the_cap():
+def test_saved_kcal_are_never_paid_out_to_later_days():
     w = week_budget(d(6), TARGETS, {d(i): 1700 for i in range(6)}, 1500)  # 6000 saved, Sunday
-    assert w.adjusted == round(2700 * CAP_RATIO) and w.cap_limited
-    assert w.unabsorbed == 6000 - round(2700 * (CAP_RATIO - 1))
+    assert w.adjusted == 2700 and w.cap_limited
+    assert w.unabsorbed == 6000
+    assert all(x.adjusted == 2700 for x in week_budget(d(2), TARGETS, {d(0): 1000}, 1500).days if x.day >= d(1))
+
+
+def test_a_good_day_offsets_a_later_overspend_but_never_lifts_the_target():
+    w = week_budget(d(2), TARGETS, {d(0): 2200, d(1): 3200}, 1500)  # -500 saved, +500 over: net 0
+    assert w.balance_before == 0 and w.adjusted == 2700
 
 
 def test_never_below_the_floor_and_the_rest_is_reported():
