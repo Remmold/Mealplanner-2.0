@@ -1,10 +1,10 @@
 import { useTranslation } from "react-i18next";
 import type { JourneyPostcard, JourneyStamp } from "../../api";
 import { isoWeek, useFormat } from "../../lib/journeyFormat";
+import { Card } from "../ui";
 import { stampTitle } from "./StampPass";
 
-// Last week as a postcard: the message on the left, a perforated postage stamp
-// with the week number and a postmark on the right. Only lines with data show.
+// Last week in a few plain sentences. Only lines with data show.
 export default function PostcardCard({ card, stamps }: { card: JourneyPostcard; stamps: JourneyStamp[] }) {
   const { t } = useTranslation();
   const f = useFormat();
@@ -34,24 +34,12 @@ export default function PostcardCard({ card, stamps }: { card: JourneyPostcard; 
   if (earned.length) lines.push(t("journey.pcStamps", { list: earned.map((s) => stampTitle(s, t)).join(", ") }));
 
   return (
-    <article className="postcard" aria-label={t("journey.pcAria", { n: week })}>
-      <div className="postcard-msg">
-        <p className="postcard-hello">{t("journey.pcHello", { n: week })}</p>
-        <ul>{lines.map((l) => <li key={l}>{l}</li>)}</ul>
-        <p className="postcard-sign">{t("journey.pcSign")}</p>
+    <Card className="col week-card" aria-label={t("journey.pcAria", { n: week })}>
+      <div className="row between baseline wrap">
+        <h3 className="m-0">{t("journey.weekTitle", { n: week })}</h3>
+        <span className="muted text-small">{f.day(card.week_start)}–{f.day(card.week_end)}</span>
       </div>
-      <div className="postcard-side" aria-hidden>
-        <div className="postage">
-          <span className="postage-label">{t("journey.pcWeekShort")}</span>
-          <span className="postage-n">{week}</span>
-          <span className="postage-label">{f.day(card.week_start)}–{f.day(card.week_end)}</span>
-        </div>
-        <svg className="postmark" viewBox="0 0 120 40">
-          {[8, 16, 24, 32].map((y) => (
-            <path key={y} d={`M2 ${y} q 9 -5 18 0 t 18 0 t 18 0 t 18 0 t 18 0 t 18 0`} />
-          ))}
-        </svg>
-      </div>
-    </article>
+      <ul className="week-lines">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
+    </Card>
   );
 }

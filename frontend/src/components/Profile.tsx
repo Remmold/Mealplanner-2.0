@@ -183,9 +183,9 @@ export default function Profile() {
 
   return (
     <div className="col gap-5">
-      <div className="hero">
-        <h1>{t("profile.heroTitle")}</h1>
-        <p>{t("profile.heroIntro")}</p>
+      <div className="page-head">
+        <h1 className="m-0">{t("profile.heroTitle")}</h1>
+        <p className="muted m-0">{t("profile.heroIntro")}</p>
       </div>
 
       <ErrorBanner>{error}</ErrorBanner>
@@ -238,26 +238,26 @@ export default function Profile() {
           <Card>
             <h3>{t("profile.basicsTitle")}</h3>
             <div className="col-2">
-              <Field>
-                {t("profile.familySize")}
+              <Field className="field-inline">
+                <span>{t("profile.familySize")}</span>
                 <Input
-                  type="number" min={1} numeric
+                  type="number" min={1} numeric className="field-inline-control"
                   value={draft.family_size ?? ""}
                   onChange={(e) => updateDraft("family_size", e.target.value === "" ? null : Math.max(1, Number(e.target.value)))}
                 />
               </Field>
-              <Field>
-                {t("profile.typicalCookTime")}
+              <Field className="field-inline">
+                <span>{t("profile.typicalCookTime")}</span>
                 <Input
-                  type="number" min={5} numeric
+                  type="number" min={5} numeric className="field-inline-control"
                   value={draft.typical_cook_time_min ?? ""}
                   onChange={(e) => updateDraft("typical_cook_time_min", e.target.value === "" ? null : Math.max(5, Number(e.target.value)))}
                 />
               </Field>
-              <Field>
-                {t("profile.batchCookPreference")}
+              <Field className="field-inline">
+                <span>{t("profile.batchCookPreference")}</span>
                 <Select
-                  className="w-auto"
+                  className="field-inline-control"
                   value={draft.batch_cook_preference ?? ""}
                   onChange={(v) => updateDraft("batch_cook_preference", v || null)}
                   options={BATCH_OPTIONS.map((o) => ({
@@ -266,10 +266,10 @@ export default function Profile() {
                   }))}
                 />
               </Field>
-              <Field>
-                {t("profile.budget")}
+              <Field className="field-inline">
+                <span>{t("profile.budget")}</span>
                 <Select
-                  className="w-auto"
+                  className="field-inline-control"
                   value={draft.budget_level ?? ""}
                   onChange={(v) => updateDraft("budget_level", v || null)}
                   options={BUDGET_OPTIONS.map((o) => ({
@@ -278,10 +278,10 @@ export default function Profile() {
                   }))}
                 />
               </Field>
-              <Field>
-                {t("profile.maxNonStapleIngredients")}
+              <Field className="field-inline">
+                <span>{t("profile.maxNonStapleIngredients")}</span>
                 <Input
-                  type="number" min={3} max={20} numeric
+                  type="number" min={3} max={20} numeric className="field-inline-control"
                   value={draft.max_ingredients_to_buy ?? ""}
                   placeholder="8"
                   onChange={(e) =>

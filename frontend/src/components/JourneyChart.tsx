@@ -51,7 +51,9 @@ function visible(series: P[], t0: number, t1: number): P[] {
   return series.slice(i0, i1);
 }
 
-export default function JourneyChart({ journey, range }: { journey: Journey; range: JourneyRange }) {
+export default function JourneyChart({ journey, range, showExpected = true }: {
+  journey: Journey; range: JourneyRange; showExpected?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const [hover, setHover] = useState<number | null>(null);
@@ -122,7 +124,7 @@ export default function JourneyChart({ journey, range }: { journey: Journey; ran
   const h = hover;
   const tip = h == null ? null : {
     plan: valueAt(all.plan, h),
-    expected: h <= today ? valueAt(all.expected, h) : valueAt(all.projection, h),
+    expected: !showExpected ? null : h <= today ? valueAt(all.expected, h) : valueAt(all.projection, h),
     trend: valueAt(all.trend, h),
     weighin: all.weights.find((p) => Math.abs(p.t - h) < DAY / 2)?.kg ?? null,
   };
@@ -156,9 +158,13 @@ export default function JourneyChart({ journey, range }: { journey: Journey; ran
             <line className="chart-ref" x1={x(today)} x2={x(today)} y1={PT} y2={H - PB} />
           )}
           <path className="series-line series-plan" d={path(series.plan)} />
-          <path className="series-line series-expected" d={segments(series.expected, false)} />
-          <path className="series-line series-expected series-assumed" d={segments(series.expected, true)} />
-          <path className="series-line series-expected series-assumed series-ahead" d={path(series.projection)} />
+          {showExpected && (
+            <>
+              <path className="series-line series-expected" d={segments(series.expected, false)} />
+              <path className="series-line series-expected series-assumed" d={segments(series.expected, true)} />
+              <path className="series-line series-expected series-assumed series-ahead" d={path(series.projection)} />
+            </>
+          )}
           <path className="series-line series-actual" d={path(series.trend)} />
           {series.weights.map((p) => (
             <circle key={p.t} className="series-dot series-actual" cx={x(p.t)} cy={y(p.kg)} r={4} />
@@ -190,10 +196,12 @@ export default function JourneyChart({ journey, range }: { journey: Journey; ran
           <svg className="legend-key" viewBox="0 0 24 8"><path className="series-line series-plan" d="M0,4L24,4" /></svg>
           {t("journey.plan")}
         </span>
-        <span className="legend-item">
-          <svg className="legend-key" viewBox="0 0 24 8"><path className="series-line series-expected" d="M0,4L24,4" /></svg>
-          {t("journey.expected")}
-        </span>
+        {showExpected && (
+          <span className="legend-item">
+            <svg className="legend-key" viewBox="0 0 24 8"><path className="series-line series-expected" d="M0,4L24,4" /></svg>
+            {t("journey.expected")}
+          </span>
+        )}
         <span className="legend-item">
           <svg className="legend-key" viewBox="0 0 24 8">
             <path className="series-line series-actual" d="M0,4L24,4" />
@@ -202,7 +210,7 @@ export default function JourneyChart({ journey, range }: { journey: Journey; ran
           {t("journey.actual")}
         </span>
       </div>
-      <p className="muted text-small m-0">{t("journey.expectedAssumed")}</p>
+      {showExpected && <p className="muted text-small m-0">{t("journey.expectedAssumed")}</p>}
 
       <div className="sr-only"><table>
         <caption>{t("journey.tableCaption")}</caption>

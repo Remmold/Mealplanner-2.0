@@ -1,5 +1,7 @@
 // Meal-plan UI strings.
 export const mealplanEn = {
+  agendaWeek: "Week {{n}}",
+  agendaAdd: "Add dinner",
   toolbar: {
     prevMonth: "Previous month",
     nextMonth: "Next month",
@@ -140,6 +142,8 @@ export const mealplanEn = {
 };
 
 export const mealplanSv: typeof mealplanEn = {
+  agendaWeek: "Vecka {{n}}",
+  agendaAdd: "Lägg till middag",
   toolbar: {
     prevMonth: "Föregående månad",
     nextMonth: "Nästa månad",

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, CalendarDays, Compass, Flame, LogOut, ShoppingCart, Sparkles, TrendingDown, Users, Wrench } from "lucide-react";
+import { BookOpen, CalendarDays, CircleUser, Compass, Flame, ShoppingCart, Sparkles, TrendingDown, Users, Wrench } from "lucide-react";
 import { onNavigate, dataChanged } from "./api";
 import { loadIngredientNamesSv } from "./i18n/ingredientNames";
 import { LANG_STORAGE_KEY } from "./i18n";
@@ -14,7 +14,8 @@ import WelcomeTour, { resetWelcomeTour, welcomeTourSeen } from "./tutorial/Welco
 import { fetchProfile } from "./lib/auth-api";
 import PrivacyPolicy from "./legal/PrivacyPolicy";
 import TermsOfService from "./legal/TermsOfService";
-import { Button, Select } from "./components/ui";
+import { IconButton } from "./components/ui";
+import AccountMenu from "./components/AccountMenu";
 import RecipeBuilder from "./components/RecipeBuilder";
 import ShoppingList from "./components/ShoppingList";
 import MealPlan, { type PlanIntent } from "./components/MealPlan";
@@ -23,7 +24,7 @@ import Profile from "./components/Profile";
 import Explore from "./components/Explore";
 import Admin from "./components/Admin";
 import Today from "./components/Today";
-import Journey from "./components/Journey";
+import Journey, { type JourneySection } from "./components/Journey";
 
 type Tab = "today" | "journey" | "plan" | "recipe" | "explore" | "shopping" | "profile" | "admin";
 
@@ -151,6 +152,8 @@ export default function App() {
   const [wizardNeeded, setWizardNeeded] = useState<boolean | null>(null);
   const [tourSeen, setTourSeen] = useState(welcomeTourSeen);
   const [legalOpen, setLegalOpen] = useState<"privacy" | "terms" | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [journeySection, setJourneySection] = useState<JourneySection>("overview");
 
   // Normalise the URL on first paint so refreshes always land on /today,
   // /recipes, etc. — not the bare "/" we may have started at.
@@ -318,44 +321,18 @@ export default function App() {
               </button>
             ))}
           </nav>
-          <div className="ml-auto auth-header-tail">
-            {me.credit_balance !== null && (
-              <span
-                className={
-                  "credit-pill" + (me.credit_balance <= 5 ? " credit-pill-low" : "")
-                }
-                title={
-                  me.credit_balance <= 0
-                    ? t("nav.creditsOut")
-                    : t("nav.creditsTooltip", { balance: me.credit_balance.toFixed(1) })
-                }
-              >
-                {t("nav.creditsRemaining", { balance: me.credit_balance.toFixed(1) })}
-              </span>
-            )}
-            <Select
-              value={i18n.language.startsWith("sv") ? "sv" : "en"}
-              onChange={(v) => {
-                localStorage.setItem(LANG_STORAGE_KEY, v);
-                void i18n.changeLanguage(v);
-              }}
-              options={[
-                { value: "en", label: "English" },
-                { value: "sv", label: "Svenska" },
-              ]}
-              aria-label={t("nav.language")}
-            />
-            <Button variant="ghost" size="sm" onClick={signOut} aria-label={t("nav.signOut")}>
-              <LogOut size={14} />
-              <span className="ml-1 hide-narrow">{t("nav.signOut")}</span>
-            </Button>
-          </div>
+          <IconButton className="account-btn" onClick={() => setAccountOpen(true)} aria-label={t("nav.account")}>
+            <CircleUser size={24} />
+            {me.credit_balance !== null && me.credit_balance <= 5 && <span className="account-btn-dot" aria-hidden />}
+          </IconButton>
         </div>
       </header>
 
       <main className="content">
-        {tab === "today" && <Today onOpenJourney={() => setTab("journey")} />}
-        {tab === "journey" && <Journey />}
+        {tab === "today" && (
+          <Today onOpenJourney={(section = "overview") => { setJourneySection(section); setTab("journey"); }} />
+        )}
+        {tab === "journey" && <Journey initialSection={journeySection} />}
         {tab === "recipe" && (
           <RecipeBuilder
             initialRecipeId={initialRecipeId}
@@ -371,33 +348,6 @@ export default function App() {
         {tab === "admin" && me.is_admin && <Admin />}
       </main>
 
-      <footer className="app-footer">
-        Mealplanner ·{" "}
-        <button type="button" className="link-button" onClick={() => setLegalOpen("privacy")}>
-          {t("nav.privacy")}
-        </button>{" "}
-        ·{" "}
-        <button type="button" className="link-button" onClick={() => setLegalOpen("terms")}>
-          {t("nav.terms")}
-        </button>{" "}
-        ·{" "}
-        <button
-          type="button"
-          className="link-button"
-          onClick={() => { resetWelcomeTour(); setTourSeen(false); }}
-          title={t("nav.replayTour")}
-        >
-          {t("nav.replayTour")}
-        </button>
-        {me.is_admin && (
-          <>
-            {" · "}
-            <button type="button" className="link-button" onClick={() => setTab("admin")}>
-              Admin
-            </button>
-          </>
-        )}
-      </footer>
 
       <nav className="mobile-nav">
         {TABS.map((tb) => {
@@ -415,6 +365,16 @@ export default function App() {
         })}
       </nav>
 
+      <AccountMenu
+        open={accountOpen}
+        onClose={() => setAccountOpen(false)}
+        credits={me.credit_balance}
+        isAdmin={me.is_admin}
+        onReplayTour={() => { resetWelcomeTour(); setTourSeen(false); }}
+        onLegal={setLegalOpen}
+        onAdmin={() => setTab("admin")}
+        onSignOut={signOut}
+      />
       <PrivacyPolicy open={legalOpen === "privacy"} onClose={() => setLegalOpen(null)} />
       <TermsOfService open={legalOpen === "terms"} onClose={() => setLegalOpen(null)} />
 

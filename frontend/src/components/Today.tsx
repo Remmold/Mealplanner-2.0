@@ -1,3 +1,4 @@
+import type { JourneySection } from "./Journey";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Apple, CalendarCheck, Coffee, Mail, Sandwich, Target, UtensilsCrossed } from "lucide-react";
@@ -47,7 +48,7 @@ function eatenBySlot(day: DayLog): Record<MealSlot, number> {
   return out;
 }
 
-export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) {
+export default function Today({ onOpenJourney }: { onOpenJourney: (section?: JourneySection) => void }) {
   const { t, i18n } = useTranslation();
   const [checkinReady, setCheckinReady] = useState(false);
   const todayIso = isoLocal(new Date());
@@ -92,7 +93,7 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
   function closeCelebration(open: boolean) {
     if (celebrate) markStampsSeen(celebrate.all);
     setCelebrate(null);
-    if (open) onOpenJourney();
+    if (open) onOpenJourney("badges");
   }
 
   async function logWeight() {
@@ -128,7 +129,7 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
         <Card variant="soft" className="row mb-3">
           <Mail size={20} aria-hidden />
           <span className="flex-1">{t("journey.pcBanner", { n: isoWeek(motivation.postcard.week_start) })}</span>
-          <Button size="sm" onClick={onOpenJourney}>{t("journey.pcRead")}</Button>
+          <Button size="sm" onClick={() => onOpenJourney()}>{t("journey.pcRead")}</Button>
         </Card>
       )}
 
@@ -141,7 +142,7 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
         <Card variant="soft" className="row mb-3">
           <CalendarCheck size={20} aria-hidden />
           <span className="flex-1">{t("journey.checkinBanner")}</span>
-          <Button size="sm" onClick={onOpenJourney}>{t("journey.open")}</Button>
+          <Button size="sm" onClick={() => onOpenJourney()}>{t("journey.open")}</Button>
         </Card>
       )}
 

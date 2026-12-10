@@ -58,6 +58,7 @@ export const sv: Resources = {
     terms: "Villkor",
     replayTour: "Visa guiden igen",
     openAssistant: "Öppna assistenten",
+    account: "Konto",
   },
 
   enums: {

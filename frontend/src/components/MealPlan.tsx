@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { BookOpen, Check, ChefHat, ChevronLeft, ChevronRight, Plus, Sandwich, Save, ShoppingCart, Sparkles, User, Users, X } from "lucide-react";
 import type { ReactNode } from "react";
@@ -30,6 +30,7 @@ import { useEnumLabels } from "../i18n/enums";
 import i18n from "../i18n";
 import { Button, Card, Chip, Empty, ErrorBanner, Field, IconButton, Input, Modal, Pill, Textarea } from "./ui";
 import DateRangePicker from "./DateRangePicker";
+import { isoWeek } from "../lib/journeyFormat";
 
 const SLOTS = ["breakfast", "lunch", "dinner"] as const;
 type Slot = typeof SLOTS[number];
@@ -683,6 +684,56 @@ export default function MealPlan({
             );
           })}
         </div>
+      </div>
+
+      {/* Phones: the month as a list of days, grouped by week, so recipe names
+          fit. Same data and taps as the grid, which is hidden there. */}
+      <div className="month-agenda">
+        {gridDates.filter((d) => inMonth(d, visibleMonth.year, visibleMonth.month)).map((date) => {
+          const cellMeals = mealsOnDay(date);
+          const dinner = cellMeals[0] ?? null;
+          const d = new Date(date + "T00:00:00");
+          const weekStart = d.getDay() === 1 || dayNumber(date) === 1;
+          return (
+            <Fragment key={date}>
+              {weekStart && <div className="agenda-week">{t("mealplan.agendaWeek", { n: isoWeek(date) })}</div>}
+              <button
+                type="button"
+                className={"agenda-day" + (date === TODAY_ISO ? " agenda-day-today" : "") + (dinner ? "" : " agenda-day-empty")}
+                onClick={() => {
+                  if (dinner) setSelectedDay(date);
+                  else setPickerCell({ date, slot: "dinner" });
+                }}
+              >
+                <span className="agenda-date">
+                  <span className="agenda-weekday">{d.toLocaleDateString(i18n.language, { weekday: "short" })}</span>
+                  <span className="agenda-num">{dayNumber(date)}</span>
+                </span>
+                {dinner ? (
+                  <>
+                    {dinner.image_path
+                      ? <img src={`/api/recipe-images/${dinner.image_path}`} alt="" className="agenda-img" draggable={false} />
+                      : <span className="agenda-img agenda-img-placeholder" />}
+                    <span className="agenda-text">
+                      <span className="agenda-name">{dinner.recipe_name}</span>
+                      <span className="agenda-tags">
+                        {dinner.source_entry_id ? (
+                          <span className="cell-tag cell-tag-bag"><Sandwich size={11} /> {t("mealplan.cell.lunchBag")}</span>
+                        ) : dinner.lunch_bags > 0 ? (
+                          <span className="cell-tag"><ChefHat size={11} /> {t("mealplan.cell.cookBags", { count: dinner.lunch_bags })}</span>
+                        ) : null}
+                        {eaters[date] === 1 && <span className="cell-tag"><User size={11} /> {t("mealplan.cell.justMe")}</span>}
+                        {cellMeals.length > 1 && <span className="cell-tag">{t("mealplan.cell.more", { count: cellMeals.length - 1 })}</span>}
+                      </span>
+                    </span>
+                  </>
+                ) : (
+                  <span className="agenda-add"><Plus size={16} /> {t("mealplan.agendaAdd")}</span>
+                )}
+              </button>
+            </Fragment>
+          );
+        })}
       </div>
 
       {/* Day-detail modal — dinner-focused; lists the day's meals + lets you

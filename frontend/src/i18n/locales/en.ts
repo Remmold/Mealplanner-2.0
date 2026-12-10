@@ -62,6 +62,7 @@ export const en = {
     terms: "Terms",
     replayTour: "Replay tour",
     openAssistant: "Open assistant",
+    account: "Account",
   },
 
   enums: {
