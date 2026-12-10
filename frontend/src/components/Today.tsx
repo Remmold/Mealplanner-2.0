@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarCheck, Mail, Target } from "lucide-react";
+import { Apple, CalendarCheck, Coffee, Mail, Sandwich, Target, UtensilsCrossed } from "lucide-react";
 import {
   fetchBodyProfile, fetchDay, fetchJourney, fetchWeekBudget, fetchWeights, saveWeight,
   type BodyProfileOut, type DayLog, type FoodEntry, type JourneyMotivation, type JourneyStamp, type MealSlot,
@@ -19,7 +19,11 @@ import StampCelebration from "./journey/StampCelebration";
 import { isoWeek } from "../lib/journeyFormat";
 import { markStampsSeen, postcardSeen, seenStamps } from "../lib/seen";
 import WeekStrip, { isoLocal } from "./WeekStrip";
-import { Button, Card, ErrorBanner, IconButton, Input, Stat } from "./ui";
+import { Button, Card, ErrorBanner, IconButton, Input, SpeedDial, Stat } from "./ui";
+
+const SLOT_ICONS: Record<MealSlot, typeof Coffee> = {
+  breakfast: Coffee, lunch: Sandwich, dinner: UtensilsCrossed, snack: Apple,
+};
 
 // Stamps earned since this device last looked. On a device's first look only a
 // stamp from the past week is celebrated; older ones go straight into the pass.
@@ -109,7 +113,7 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
   const first = weights.length ? weights[0] : null;
 
   return (
-    <div className="today">
+    <div className="today today-with-dial">
       <div className="today-head">
         <h1 className="m-0">{date === todayIso ? t("today.heading") : dateLabel}</h1>
         {date === todayIso
@@ -219,6 +223,17 @@ export default function Today({ onOpenJourney }: { onOpenJourney: () => void }) 
           <Button size="sm" onClick={logWeight} disabled={!weightInput}>{t("today.logWeight")}</Button>
         </div>
       </Card>
+
+      <SpeedDial
+        className="mobile-only"
+        question={t("today.fabQuestion")}
+        label={t("today.fabLabel")}
+        closeLabel={t("today.fabClose")}
+        options={SLOTS.map((s) => {
+          const Icon = SLOT_ICONS[s];
+          return { key: s, label: t(`today.slot.${s}`), icon: <Icon size={24} />, onSelect: () => setAddTo(s) };
+        })}
+      />
 
       {addTo && (
         <AddFoodSheet

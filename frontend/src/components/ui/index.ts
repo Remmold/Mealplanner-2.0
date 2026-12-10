@@ -25,3 +25,7 @@ export { Stepper } from "./Stepper";
 export type { StepperProps } from "./Stepper";
 export { Toast } from "./Toast";
 export { Stat } from "./Stat";
+export { Slider } from "./Slider";
+export type { SliderProps } from "./Slider";
+export { SpeedDial } from "./SpeedDial";
+export type { SpeedDialProps, SpeedDialOption } from "./SpeedDial";

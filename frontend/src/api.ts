@@ -1120,6 +1120,15 @@ export interface BodyProfileOut extends BodyProfile {
   weeks_to_goal: number | null;
   tdee_adjust_kcal: number;
   day_pace: DayPace | null;
+  meal_split: MealSplit;
+}
+
+// Share of the day's kcal per meal in whole percents adding up to 100 (0 = skipped).
+export type MealSplit = Record<MealSlot, number>;
+export const DEFAULT_MEAL_SPLIT: MealSplit = { breakfast: 25, lunch: 30, dinner: 35, snack: 10 };
+
+export async function saveMealSplit(split: MealSplit): Promise<BodyProfileOut> {
+  return json(await authFetch("/tracking/meal-split", { method: "PUT", body: JSON.stringify(split) }));
 }
 export interface WeightPoint { logged_on: string; weight_kg: number }
 

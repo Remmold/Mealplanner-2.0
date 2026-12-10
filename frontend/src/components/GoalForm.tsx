@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  DEFAULT_DAY_PACE, previewBodyProfile, saveBodyProfile, saveDayPace, saveWeight,
-  type Activity, type BodyProfile, type BodyProfileOut, type DayPace, type Sex,
+  DEFAULT_DAY_PACE, DEFAULT_MEAL_SPLIT, previewBodyProfile, saveBodyProfile, saveDayPace, saveMealSplit, saveWeight,
+  type Activity, type BodyProfile, type BodyProfileOut, type DayPace, type MealSplit, type Sex,
 } from "../api";
 import { paceValid } from "../lib/dayPace";
+import { rebalance, sameSplit, splitKcal } from "../lib/mealSplit";
 import { SLOTS } from "./FoodDetail";
-import { Button, Card, ErrorBanner, Field, Input, Modal, Select, Stat, Tabs } from "./ui";
+import { Button, Card, ErrorBanner, Field, Input, Modal, Select, Slider, Stat, Tabs } from "./ui";
 
 const ACTIVITIES: Activity[] = ["sedentary", "light", "moderate", "active", "very_active"];
 const PACES = ["0.25", "0.5", "0.75", "1"];
@@ -44,6 +45,8 @@ export default function GoalForm({
   const paceChanged = JSON.stringify(pace) !== JSON.stringify(profile.day_pace ?? DEFAULT_DAY_PACE);
   const setTime = (key: keyof DayPace) => (e: { target: { value: string } }) =>
     setPace((p) => ({ ...p, [key]: e.target.value }));
+  const [split, setSplit] = useState<MealSplit>(profile.meal_split ?? DEFAULT_MEAL_SPLIT);
+  const splitChanged = !sameSplit(split, profile.meal_split ?? DEFAULT_MEAL_SPLIT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,6 +76,7 @@ export default function GoalForm({
       if (draftWeight !== null && draftWeight !== profile.current_weight_kg) await saveWeight(today, draftWeight);
       let out = await saveBodyProfile(draft);
       if (paceChanged) out = await saveDayPace(pace);
+      if (splitChanged) out = await saveMealSplit(split);
       onSaved(out);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -152,11 +156,6 @@ export default function GoalForm({
               <Stat value={`${tg.fat_g} g`} label={t("today.fat")} />
               <Stat value={fmt(tg.bmr)} label={t("today.bmr")} />
             </div>
-            {preview.meal_targets && (
-              <p className="muted text-small m-0 text-center">
-                {SLOTS.map((s) => `${t(`today.slot.${s}`)} ${fmt(preview.meal_targets![s])}`).join(" · ")}
-              </p>
-            )}
             {goalDate && (
               <p className="m-0 text-center">
                 {t("today.goalReached", { date: goalDate, weeks: Math.round(preview.weeks_to_goal!) })}
@@ -169,6 +168,30 @@ export default function GoalForm({
         ) : (
           <p className="muted m-0">{t("today.calcIncomplete")}</p>
         )}
+      </Card>
+
+      <Card className="mt-4 col">
+        <div className="row between wrap">
+          <h3 className="m-0">{t("today.splitTitle")}</h3>
+          {!sameSplit(split, DEFAULT_MEAL_SPLIT) && (
+            <Button variant="ghost" size="sm" onClick={() => setSplit(DEFAULT_MEAL_SPLIT)}>{t("today.splitReset")}</Button>
+          )}
+        </div>
+        <p className="muted text-small m-0">{t("today.splitExplain")}</p>
+        {SLOTS.map((s) => {
+          const kcal = tg ? splitKcal(tg.kcal, split)[s] : null;
+          return (
+            <div key={s} className="split-row">
+              <span>{t(`today.slot.${s}`)}</span>
+              <Slider min={0} max={100} step={1} value={split[s]}
+                onChange={(v) => setSplit((cur) => rebalance(cur, s, v))}
+                aria-label={t(`today.slot.${s}`)} aria-valuetext={`${split[s]} %`} />
+              <span className="split-value">
+                {kcal != null ? t("today.splitValue", { pct: split[s], kcal: fmt(kcal) }) : t("today.splitPct", { pct: split[s] })}
+              </span>
+            </div>
+          );
+        })}
       </Card>
 
       <Card className="mt-4 col">

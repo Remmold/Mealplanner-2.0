@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, service_tx, user_tx
@@ -29,7 +29,7 @@ from api import motivation as mv
 from api import kcal_budget as kb
 from api.day_pace import DayPace
 from api.nutrition_targets import (
-    ACTIVITY_FACTOR, KCAL_FLOOR, Activity, Sex, bmr_mifflin, compute_targets, meal_targets,
+    ACTIVITY_FACTOR, KCAL_FLOOR, MEAL_SPLIT, Activity, Sex, bmr_mifflin, compute_targets, meal_targets,
     planning_weight, weeks_to_goal,
 )
 from api.servings import Food, Totals, as_whole_units, edited_food, grams_for, sum_totals, totals_for
@@ -50,6 +50,20 @@ class BodyProfileIn(BaseModel):
     goal_weight_kg: float | None = Field(None, ge=30, le=300)
     weekly_loss_kg: float = Field(0.5, ge=0, le=1)
     kcal_target_override: int | None = Field(None, ge=800, le=6000)
+
+
+class MealSplit(BaseModel):
+    """Share of the day's kcal per meal, in percent (0 = "I skip that meal")."""
+    breakfast: int = Field(MEAL_SPLIT["breakfast"], ge=0, le=100)
+    lunch: int = Field(MEAL_SPLIT["lunch"], ge=0, le=100)
+    dinner: int = Field(MEAL_SPLIT["dinner"], ge=0, le=100)
+    snack: int = Field(MEAL_SPLIT["snack"], ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _whole_day(self) -> MealSplit:
+        if sum(self.model_dump().values()) != 100:
+            raise ValueError("the meal shares must add up to 100 %")
+        return self
 
 
 class TargetsOut(BaseModel):
@@ -73,6 +87,9 @@ class BodyProfileOut(BodyProfileIn):
     # Opt-in "day pace" settings (None = never set up); also kept out of
     # BodyProfileIn for the same reason.
     day_pace: DayPace | None = None
+    # The user's meal split (the default until they change it); kept out of
+    # BodyProfileIn like day_pace.
+    meal_split: MealSplit = Field(default_factory=MealSplit)
 
 
 class ProfilePreviewIn(BodyProfileIn):
@@ -175,11 +192,14 @@ async def _planning_weight(conn, on: date) -> float | None:
 
 async def _load_profile(conn, on: date) -> BodyProfileOut:
     prof, adjust = await _profile_row(conn)
-    out = _with_targets(
-        prof, await _latest_weight(conn, on), on, adjust, await _planning_weight(conn, on),
+    extra = await conn.fetchrow(
+        "SELECT day_pace, meal_split FROM hearth.body_profiles WHERE user_id = auth.uid()"
     )
-    pace = await conn.fetchval("SELECT day_pace FROM hearth.body_profiles WHERE user_id = auth.uid()")
-    out.day_pace = DayPace(**pace) if pace else None
+    split = MealSplit(**extra["meal_split"]) if extra and extra["meal_split"] else MealSplit()
+    out = _with_targets(
+        prof, await _latest_weight(conn, on), on, adjust, await _planning_weight(conn, on), split,
+    )
+    out.day_pace = DayPace(**extra["day_pace"]) if extra and extra["day_pace"] else None
     return out
 
 
@@ -203,14 +223,17 @@ async def _profile_row(conn) -> tuple[BodyProfileIn, int]:
 
 def _with_targets(
     prof: BodyProfileIn, weight: float | None, on: date, tdee_adjust: int = 0,
-    plan_weight: float | None = None,
+    plan_weight: float | None = None, split: MealSplit | None = None,
 ) -> BodyProfileOut:
     """Targets are never stored: every read recomputes them from the profile,
     the latest weigh-in on or before `on`, the age that year and the calibration
     from accepted check-ins, so they follow each new weight and each settings
     change (and the preview uses the same path, so the form can't disagree with Today).
     `plan_weight` (the smoothed planning weight) drives the targets; it falls back to `weight`."""
-    out = BodyProfileOut(**prof.model_dump(), current_weight_kg=weight, tdee_adjust_kcal=tdee_adjust)
+    out = BodyProfileOut(
+        **prof.model_dump(), current_weight_kg=weight, tdee_adjust_kcal=tdee_adjust,
+        meal_split=split or MealSplit(),
+    )
     plan_weight = plan_weight or weight
     if prof.sex and prof.birth_year and prof.height_cm and plan_weight:
         t = compute_targets(
@@ -225,7 +248,7 @@ def _with_targets(
             tdee_adjust=tdee_adjust,
         )
         out.targets = TargetsOut(**t.__dict__)
-        out.meal_targets = meal_targets(t.kcal)
+        out.meal_targets = meal_targets(t.kcal, out.meal_split.model_dump())
         out.weeks_to_goal = weeks_to_goal(plan_weight, prof.goal_weight_kg, prof.weekly_loss_kg)
     return out
 
@@ -355,7 +378,7 @@ async def get_day(
     targets, meals = prof.targets, prof.meal_targets
     if targets is not None and week.adjusted is not None and week.adjusted != targets.kcal:
         targets = _targets_at_kcal(prof, day, week.adjusted)
-        meals = meal_targets(targets.kcal)
+        meals = meal_targets(targets.kcal, prof.meal_split.model_dump())
     return DayOut(
         date=day.isoformat(),
         targets=targets,
@@ -1100,6 +1123,19 @@ async def put_day_pace(body: DayPace, user: CurrentUser = Depends(get_current_us
     async with user_tx(user) as conn:
         res = await conn.execute(
             "UPDATE hearth.body_profiles SET day_pace = $1 WHERE user_id = auth.uid()",
+            body.model_dump(),
+        )
+        if res.endswith(" 0"):
+            raise HTTPException(409, "Set up your goal first.")
+        return await _load_profile(conn, date.today())
+
+
+@router.put("/meal-split", response_model=BodyProfileOut)
+async def put_meal_split(body: MealSplit, user: CurrentUser = Depends(get_current_user)):
+    """Set how the day's kcal is shared across breakfast, lunch, dinner and snacks."""
+    async with user_tx(user) as conn:
+        res = await conn.execute(
+            "UPDATE hearth.body_profiles SET meal_split = $1 WHERE user_id = auth.uid()",
             body.model_dump(),
         )
         if res.endswith(" 0"):

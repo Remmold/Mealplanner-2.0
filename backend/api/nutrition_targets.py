@@ -99,14 +99,17 @@ def compute_targets(
     )
 
 
-MEAL_SPLIT: dict[str, float] = {"breakfast": 0.25, "lunch": 0.30, "dinner": 0.35, "snack": 0.10}
+# Default share of the day per meal, in percent; a user's own split replaces it.
+MEAL_SPLIT: dict[str, int] = {"breakfast": 25, "lunch": 30, "dinner": 35, "snack": 10}
 
 
-def meal_targets(kcal: int) -> dict[str, int]:
+def meal_targets(kcal: int, split: dict[str, int] | None = None) -> dict[str, int]:
     """Daily kcal split across meals (Lifesum-style budgets). Rounding error goes
-    to dinner so the budgets always add up to the daily target exactly."""
-    out = {slot: round(kcal * share) for slot, share in MEAL_SPLIT.items()}
-    out["dinner"] += kcal - sum(out.values())
+    to the biggest meal so the budgets always add up to the daily target exactly
+    and a meal set to 0 % stays at 0."""
+    split = split or MEAL_SPLIT
+    out = {slot: round(kcal * split[slot] / 100) for slot in MEAL_SPLIT}
+    out[max(MEAL_SPLIT, key=lambda s: split[s])] += kcal - sum(out.values())
     return out
 
 

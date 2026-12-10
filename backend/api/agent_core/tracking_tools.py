@@ -269,7 +269,8 @@ async def get_goal(ctx: ToolContext) -> str:
             f"carbs {t.carbs_g} g · fat {t.fat_g} g"
         )
         if p.meal_targets:
-            lines.append("Meal budgets: " + ", ".join(f"{s} {p.meal_targets[s]}" for s in SLOTS))
+            lines.append("Meal budgets: " + ", ".join(
+                f"{s} {p.meal_targets[s]} ({getattr(p.meal_split, s)} %)" for s in SLOTS))
         if p.weeks_to_goal is not None:
             lines.append(f"About {round(p.weeks_to_goal)} weeks to the goal weight at this pace.")
     else:
@@ -899,6 +900,33 @@ async def propose_set_day_pace(
     )
 
 
+async def propose_set_meal_split(
+    ctx: ToolContext,
+    breakfast: int | None = None,
+    lunch: int | None = None,
+    dinner: int | None = None,
+    snack: int | None = None,
+) -> Proposal | str:
+    """PROPOSE how the daily kcal target is shared across meals, as whole percents
+    that must add up to 100 (0 = the user skips that meal, e.g. lunch=0). Omitted
+    meals keep their current share, so give every share when changing more than one."""
+    prof = await tr.get_body_profile(ctx.user)
+    changes = dict(breakfast=breakfast, lunch=lunch, dinner=dinner, snack=snack)
+    try:
+        split = tr.MealSplit(**{**prof.meal_split.model_dump(),
+                                **{k: v for k, v in changes.items() if v is not None}})
+    except ValidationError as e:
+        return f"Error: {_error(e)}"
+    en = ", ".join(f"{s} {getattr(split, s)} %" for s in SLOTS)
+    sv_names = {"breakfast": "frukost", "lunch": "lunch", "dinner": "middag", "snack": "mellanmål"}
+    sv = ", ".join(f"{sv_names[s]} {getattr(split, s)} %" for s in SLOTS)
+    return Proposal(
+        kind="meal_split.set",
+        summary=_msg(ctx, f"Share the day's kcal as {en}", f"Fördela dagens kcal: {sv}"),
+        params=split.model_dump(),
+    )
+
+
 async def _exec_accept_checkin(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
     out = await tr.accept_checkin(user)
     target = f" Daily target is now {out.targets.kcal} kcal." if out.targets else ""
@@ -919,6 +947,12 @@ async def _exec_calibration(user: CurrentUser, p: dict) -> tuple[str, dict[str, 
 async def _exec_day_pace(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
     out = await tr.put_day_pace(DayPace(**p), user)
     return f"Day pace {'on' if out.day_pace and out.day_pace.enabled else 'off'}.", {}
+
+
+async def _exec_meal_split(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
+    out = await tr.put_meal_split(tr.MealSplit(**p), user)
+    meals = f" Meal budgets: {out.meal_targets}." if out.meal_targets else ""
+    return f"Meal split saved.{meals}", {}
 
 
 async def _exec_goal_update(user: CurrentUser, p: dict) -> tuple[str, dict[str, str]]:
@@ -951,6 +985,7 @@ TRACKER_EXECUTORS = {
     "journey.dismiss_checkin": _exec_dismiss_checkin,
     "journey.calibration": _exec_calibration,
     "pace.set": _exec_day_pace,
+    "meal_split.set": _exec_meal_split,
 }
 
 READ_TOOLS = [
@@ -962,5 +997,5 @@ WRITE_TOOLS = [
     propose_log_foods, propose_quick_kcal, propose_update_food_entry, propose_delete_food_entry,
     propose_favorite_food, propose_unfavorite_food, propose_create_product, propose_log_weight,
     propose_delete_weight, propose_update_goal, propose_accept_checkin, propose_dismiss_checkin,
-    propose_set_calibration, propose_set_day_pace, propose_edit_food,
+    propose_set_calibration, propose_set_day_pace, propose_set_meal_split, propose_edit_food,
 ]

@@ -18,14 +18,16 @@ export default function MealCard({
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const kcal = Math.round(entries.reduce((a, e) => a + e.totals.kcal, 0));
-  const over = budget != null && kcal > budget;
+  // A 0 kcal budget is a meal the user skips: show what was eaten, no warning.
+  const shown = budget ? budget : null;
+  const over = shown != null && kcal > shown;
   return (
     <Card className="meal-card">
       <div className="row">
         <div className="flex-1">
           <h3 className="m-0">{t(`today.slot.${slot}`)}</h3>
           <span className={over ? "meal-budget meal-budget-over" : "meal-budget"}>
-            {budget != null ? t("today.ofBudget", { kcal, budget }) : `${kcal} kcal`}
+            {shown != null ? t("today.ofBudget", { kcal, budget: shown }) : `${kcal} kcal`}
           </span>
         </div>
         <IconButton className="icon-btn-add" onClick={onAdd} aria-label={t("today.addTo", { meal: t(`today.slot.${slot}`) })}>

@@ -43,6 +43,7 @@ ROUTE_TO_TOOL = {
     ("GET", "/tracking/week"): "get_week_budget",
     ("GET", "/tracking/kcal-history"): "get_kcal_history",
     ("PUT", "/tracking/pace"): "propose_set_day_pace",
+    ("PUT", "/tracking/meal-split"): "propose_set_meal_split",
     ("PUT", "/tracking/foods/edit"): "propose_edit_food",
 }
 

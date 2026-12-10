@@ -3192,3 +3192,108 @@ input[type="checkbox"] {
 @media (prefers-reduced-motion: reduce) {
   .celebrate-stamp, .celebrate-bloom { animation: none; }
 }
+
+/* ============================================================
+   Slider (range input)
+   ============================================================ */
+.slider { width: 100%; accent-color: var(--sage); cursor: pointer; margin: 0; }
+
+/* Meal split rows in the goal form: name · slider · share and kcal. */
+.split-row {
+  display: grid;
+  grid-template-columns: 6.5rem 1fr 6.5rem;
+  align-items: center;
+  gap: var(--space-3);
+}
+.split-value { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ============================================================
+   Speed dial: a floating "+" whose options fan out in an arc.
+   ============================================================ */
+.speed-dial {
+  position: fixed;
+  left: 0; right: 0; bottom: 24px;
+  z-index: 42;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.speed-dial-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(47, 40, 32, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s;
+}
+.speed-dial-open .speed-dial-backdrop { opacity: 1; pointer-events: auto; }
+.speed-dial-anchor { position: relative; width: 64px; height: 64px; pointer-events: auto; }
+.speed-dial-main {
+  width: 64px; height: 64px;
+  border-radius: var(--r-pill);
+  border: none;
+  background: var(--sage);
+  color: var(--paper);
+  box-shadow: var(--shadow-lg);
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  position: relative;
+}
+.speed-dial-main:hover { background: var(--sage-dark); }
+.speed-dial-main svg { transition: transform .18s; }
+.speed-dial-open .speed-dial-main svg { transform: rotate(45deg); }
+.speed-dial-question {
+  position: absolute;
+  bottom: 200px; left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  white-space: nowrap;
+  font-family: var(--font-serif);
+  font-size: 1.3rem;
+  color: var(--paper);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s;
+}
+.speed-dial-open .speed-dial-question { opacity: 1; }
+.speed-dial-option {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 84px;
+  margin-left: -42px; margin-top: -26px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(0, 0) scale(0.4);
+  transition: transform .2s ease-out, opacity .15s;
+}
+.speed-dial-open .speed-dial-option { opacity: 1; pointer-events: auto; }
+.speed-dial-open .speed-dial-option-0 { transform: translate(-117px, -43px); }
+.speed-dial-open .speed-dial-option-1 { transform: translate(-53px, -113px); }
+.speed-dial-open .speed-dial-option-2 { transform: translate(53px, -113px); }
+.speed-dial-open .speed-dial-option-3 { transform: translate(117px, -43px); }
+.speed-dial-option-icon {
+  width: 52px; height: 52px;
+  border-radius: var(--r-pill);
+  background: var(--paper);
+  color: var(--sage-dark);
+  box-shadow: var(--shadow-md);
+  display: flex; align-items: center; justify-content: center;
+}
+.speed-dial-option:hover .speed-dial-option-icon,
+.speed-dial-option:focus-visible .speed-dial-option-icon { background: var(--sage-soft); }
+.speed-dial-option-label { color: var(--paper); font-size: 13px; font-weight: 600; }
+
+/* Phones: lift the dial above the bottom tab-bar. Desktop keeps the per-meal
+   + buttons, so the dial is phone-only there. */
+@media (max-width: 768px) {
+  .speed-dial { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .today-with-dial { padding-bottom: 88px; }
+}
+@media (min-width: 769px) {
+  .mobile-only { display: none; }
+}

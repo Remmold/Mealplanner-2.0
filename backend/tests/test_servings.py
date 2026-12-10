@@ -72,11 +72,31 @@ def test_derived_st_survives_a_snapshot_round_trip():
 
 
 def test_meal_budgets_add_up_to_the_daily_target():
-    assert sum(MEAL_SPLIT.values()) == pytest.approx(1)
-    for kcal in (1200, 1501, 2001, 2777):
-        m = meal_targets(kcal)
-        assert sum(m.values()) == kcal
-        assert set(m) == {"breakfast", "lunch", "dinner", "snack"}
+    assert sum(MEAL_SPLIT.values()) == 100
+    for split in (None, {"breakfast": 33, "lunch": 0, "dinner": 34, "snack": 33}):
+        for kcal in (1200, 1501, 2001, 2777):
+            m = meal_targets(kcal, split)
+            assert sum(m.values()) == kcal
+            assert set(m) == {"breakfast", "lunch", "dinner", "snack"}
+
+
+def test_a_skipped_meal_gets_no_budget():
+    no_lunch = {"breakfast": 30, "lunch": 0, "dinner": 50, "snack": 20}
+    for kcal in (1499, 1501, 2003):
+        m = meal_targets(kcal, no_lunch)
+        assert m["lunch"] == 0
+        assert m["dinner"] >= m["breakfast"] > m["snack"]
+
+
+def test_meal_split_must_cover_the_whole_day():
+    from pydantic import ValidationError
+
+    from api.tracking import MealSplit
+
+    assert MealSplit().model_dump() == MEAL_SPLIT
+    MealSplit(breakfast=40, lunch=0, dinner=60, snack=0)
+    with pytest.raises(ValidationError):
+        MealSplit(breakfast=40, lunch=0, dinner=50, snack=0)
 
 
 def _allowed_sources() -> set[str]:
