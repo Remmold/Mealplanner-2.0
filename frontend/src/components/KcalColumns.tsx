@@ -114,7 +114,7 @@ export default function KcalColumns({
       )}
       <p className="muted text-small m-0">{t("today.weekChartCaption")}</p>
 
-      <table className="sr-only">
+      <div className="sr-only"><table>
         <caption>{t("today.weekChartLabel")}</caption>
         <tbody>
           {days.map((d) => (
@@ -125,7 +125,7 @@ export default function KcalColumns({
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </div>
   );
 }

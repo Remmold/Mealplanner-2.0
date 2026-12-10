@@ -204,7 +204,7 @@ export default function JourneyChart({ journey, range }: { journey: Journey; ran
       </div>
       <p className="muted text-small m-0">{t("journey.expectedAssumed")}</p>
 
-      <table className="sr-only">
+      <div className="sr-only"><table>
         <caption>{t("journey.tableCaption")}</caption>
         <tbody>
           {all.weights.map((p) => (
@@ -216,7 +216,7 @@ export default function JourneyChart({ journey, range }: { journey: Journey; ran
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </div>
   );
 }

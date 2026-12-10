@@ -105,7 +105,7 @@ export default function MealPlan({
   pendingIntent: PlanIntent | null;
   onIntentConsumed: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const el = useEnumLabels();
   // Month-grid calendar. visibleMonth anchors the grid; meals are fetched
   // for the full visible grid (first Mon ... +6 weeks) so cells outside
@@ -615,8 +615,10 @@ export default function MealPlan({
 
       <div className="month-grid">
         <div className="month-header">
-          {(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]).map((d) => (
-            <div key={d} className="month-header-day">{d}</div>
+          {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+            <div key={i} className="month-header-day">
+              {new Date(2026, 0, 5 + i).toLocaleDateString(i18n.language, { weekday: "short" })}
+            </div>
           ))}
         </div>
         <div className="month-body">

@@ -2995,7 +2995,7 @@ input[type="checkbox"] {
 .stepper-btn:hover:not(:disabled) { background: var(--sage-soft); }
 .stepper-btn:disabled { color: var(--taupe-3); cursor: default; }
 .stepper-input {
-  width: 56px; border: none; outline: none; background: none; text-align: center;
+  width: 56px; height: 40px; border: none; outline: none; background: none; text-align: center;
   font: inherit; font-size: 16px; font-weight: 600; color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
@@ -3221,7 +3221,7 @@ input[type="checkbox"] {
 .speed-dial-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(47, 40, 32, 0.6);
+  background: rgba(47, 40, 32, 0.82);
   opacity: 0;
   pointer-events: none;
   transition: opacity .18s;
@@ -3296,4 +3296,43 @@ input[type="checkbox"] {
 }
 @media (min-width: 769px) {
   .mobile-only { display: none; }
+}
+
+/* ============================================================
+   Phone pass (2026-12-10)
+   ============================================================ */
+@media (max-width: 768px) {
+  /* iOS Safari zooms the page on focus for fields under 16px. */
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; }
+  /* Small buttons stay compact but get a thumb-sized hit area. */
+  .btn-sm { min-height: 36px; }
+  .slider { height: 32px; }
+  /* Add-food shortcuts share the row instead of scrolling sideways. */
+  .action-row { flex-wrap: wrap; overflow-x: visible; }
+  .action-row .btn { flex: 1 1 auto; justify-content: center; }
+}
+@media (max-width: 768px) {
+  /* Header: logo, then the account controls on one full-width row. */
+  .auth-header-tail { width: 100%; margin-left: 0; justify-content: space-between; }
+  .auth-header-tail .btn, .credit-pill { white-space: nowrap; }
+}
+@media (max-width: 600px) {
+  /* Pop-ups become a bottom sheet: full width, one level of padding. */
+  .modal-backdrop:not(.modal-backdrop-sheet) { align-items: flex-end; }
+  .modal-backdrop:not(.modal-backdrop-sheet) > .modal {
+    width: 100%; max-width: none; max-height: 92vh;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    padding: var(--space-4);
+    padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
+  }
+  .modal .card { padding: var(--space-4); }
+}
+@media (max-width: 480px) {
+  .hide-narrow { display: none; }
+  .form-grid { grid-template-columns: 1fr; }
+  .form-grid .row-2 > .input { flex: 1; min-width: 0; }
+  /* Meal split: name and value on top, a full-width slider under them. */
+  .split-row { grid-template-columns: 1fr auto; row-gap: 0; }
+  .split-value { grid-column: 2; grid-row: 1; }
+  .split-slider { grid-column: 1 / -1; grid-row: 2; }
 }

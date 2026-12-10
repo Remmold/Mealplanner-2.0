@@ -165,14 +165,14 @@ export function WeightChart({ points }: { points: WeightPoint[] }) {
         <span>{fmt(points[0].logged_on)}</span>
         <span>{fmt(points[points.length - 1].logged_on)}</span>
       </div>
-      <table className="sr-only">
+      <div className="sr-only"><table>
         <caption>{t("today.weightChartLabel")}</caption>
         <tbody>
           {points.map((p) => (
             <tr key={p.logged_on}><td>{p.logged_on}</td><td>{p.weight_kg}</td></tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </div>
   );
 }

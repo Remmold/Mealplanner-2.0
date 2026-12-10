@@ -182,9 +182,9 @@ export default function GoalForm({
           const kcal = tg ? splitKcal(tg.kcal, split)[s] : null;
           return (
             <div key={s} className="split-row">
-              <span>{t(`today.slot.${s}`)}</span>
+              <span className="split-name">{t(`today.slot.${s}`)}</span>
               <Slider min={0} max={100} step={1} value={split[s]}
-                onChange={(v) => setSplit((cur) => rebalance(cur, s, v))}
+                className="split-slider" onChange={(v) => setSplit((cur) => rebalance(cur, s, v))}
                 aria-label={t(`today.slot.${s}`)} aria-valuetext={`${split[s]} %`} />
               <span className="split-value">
                 {kcal != null ? t("today.splitValue", { pct: split[s], kcal: fmt(kcal) }) : t("today.splitPct", { pct: split[s] })}

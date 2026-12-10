@@ -345,9 +345,9 @@ export default function App() {
               ]}
               aria-label={t("nav.language")}
             />
-            <Button variant="ghost" size="sm" onClick={signOut}>
+            <Button variant="ghost" size="sm" onClick={signOut} aria-label={t("nav.signOut")}>
               <LogOut size={14} />
-              <span className="ml-1">{t("nav.signOut")}</span>
+              <span className="ml-1 hide-narrow">{t("nav.signOut")}</span>
             </Button>
           </div>
         </div>
