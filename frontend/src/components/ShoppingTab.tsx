@@ -107,11 +107,17 @@ export default function ShoppingTab() {
   );
 }
 
-// The household's saved order first (unknown leftovers dropped), then any
-// section it doesn't mention, in the default walking order.
+// The household's saved order (unknown leftovers dropped); a section it doesn't
+// mention goes just after its default-order neighbour, as the list orders it.
 function mergeOrder(defaults: string[], saved: string[]): string[] {
-  const known = saved.filter((s, i) => defaults.includes(s) && saved.indexOf(s) === i);
-  return [...known, ...defaults.filter((s) => !known.includes(s))];
+  const order = saved.filter((s, i) => defaults.includes(s) && saved.indexOf(s) === i);
+  if (order.length === 0) return [...defaults];
+  defaults.forEach((section, i) => {
+    if (order.includes(section)) return;
+    const prev = defaults.slice(0, i).reverse().find((p) => order.includes(p));
+    order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, section);
+  });
+  return order;
 }
 
 function SectionOrderEditor({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {

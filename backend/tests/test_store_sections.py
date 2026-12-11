@@ -118,3 +118,13 @@ def test_saving_an_unknown_section_is_rejected_before_the_database():
     with pytest.raises(HTTPException) as e:
         asyncio.run(update_store_layout(["produce", "bogus"], user=None, household_id="x"))
     assert e.value.status_code == 400
+
+
+def test_a_section_missing_from_a_saved_layout_follows_its_default_neighbour():
+    layout = {s: i for i, s in enumerate(reversed([x for x in SECTION_IDS if x != "texmex"]))}
+    ordered = sorted(SECTION_IDS, key=lambda s: section_sort_index(s, layout))
+    assert ordered.index("texmex") == ordered.index("produce") + 1
+
+
+def test_tex_mex_comes_right_after_fruit_and_veg():
+    assert SECTION_IDS[:2] == ("produce", "texmex")

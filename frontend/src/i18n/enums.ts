@@ -82,6 +82,7 @@ const CATEGORY = {
   "Sauces & Condiments": "enums.category.Sauces & Condiments",
   Seasonings: "enums.category.Seasonings",
   produce: "enums.category.produce",
+  texmex: "enums.category.texmex",
   bread: "enums.category.bread",
   meat: "enums.category.meat",
   deli: "enums.category.deli",

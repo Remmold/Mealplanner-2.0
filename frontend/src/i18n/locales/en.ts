@@ -122,6 +122,7 @@ export const en = {
       "Sauces & Condiments": "Sauces & Condiments",
       Seasonings: "Seasonings",
       produce: "Fruit & veg",
+      texmex: "Tex-Mex",
       bread: "Bread",
       meat: "Meat & poultry",
       deli: "Deli meats",

@@ -12,6 +12,7 @@ from typing import Literal
 # (id, Swedish label, English label), in walking order.
 SECTIONS: tuple[tuple[str, str, str], ...] = (
     ("produce", "Frukt & grönt", "Fruit & veg"),
+    ("texmex", "Tex-Mex", "Tex-Mex"),
     ("bread", "Bröd", "Bread"),
     ("meat", "Kött & fågel", "Meat & poultry"),
     ("deli", "Chark", "Deli meats"),
@@ -33,7 +34,7 @@ SECTIONS: tuple[tuple[str, str, str], ...] = (
 )
 
 SectionId = Literal[
-    "produce", "bread", "meat", "deli", "fish", "vegetarian", "dairy", "cheese",
+    "produce", "texmex", "bread", "meat", "deli", "fish", "vegetarian", "dairy", "cheese",
     "ready_meals", "pasta_rice", "tins", "spices", "sauces", "baking", "breakfast",
     "snacks", "drinks", "frozen", "other",
 ]
@@ -163,9 +164,18 @@ def section_for_usda_group(food_group: str | None) -> str:
     return USDA_GROUP_SECTION.get(food_group or "", OTHER)
 
 
-def section_sort_index(section: str, layout: dict[str, int]) -> int:
-    """The household's saved position wins, else the default walking order."""
-    return layout.get(section, SECTION_ORDER.get(section, len(SECTION_ORDER)))
+def section_sort_index(section: str, layout: dict[str, int]) -> float:
+    """The household's saved position wins, else the default walking order. A
+    section added after the layout was saved goes just after the nearest
+    section before it in the default order that the layout has."""
+    if not layout:
+        return SECTION_ORDER.get(section, len(SECTION_ORDER))
+    if section in layout:
+        return layout[section]
+    for prev in reversed(SECTION_IDS[: SECTION_ORDER.get(section, len(SECTION_IDS))]):
+        if prev in layout:
+            return layout[prev] + 0.5
+    return -0.5
 
 
 def layout_error(sections: list[str]) -> str | None:

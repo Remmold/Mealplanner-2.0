@@ -210,15 +210,11 @@ async def generate_shopping_list(
     for item in [*legacy_items(totals_g, sources, notes, meta, units), *product_items]:
         grouped[item.category].append(item)
 
+    ordered = sorted(grouped, key=lambda c: (section_sort_index(c, layout), c))
     categories = []
-    for category, items in grouped.items():
-        items.sort(key=lambda it: it.name.lower())
-        categories.append(ShoppingListCategory(
-            category=category,
-            sort_index=section_sort_index(category, layout),
-            items=items,
-        ))
-    categories.sort(key=lambda c: (c.sort_index, c.category))
+    for position, category in enumerate(ordered):
+        items = sorted(grouped[category], key=lambda it: it.name.lower())
+        categories.append(ShoppingListCategory(category=category, sort_index=position, items=items))
 
     return ShoppingListOut(
         categories=categories,

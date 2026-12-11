@@ -118,6 +118,7 @@ export const sv: Resources = {
       "Sauces & Condiments": "Såser & Tillbehör",
       Seasonings: "Kryddor",
       produce: "Frukt & grönt",
+      texmex: "Tex-Mex",
       bread: "Bröd",
       meat: "Kött & fågel",
       deli: "Chark",
