@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, X } from "lucide-react";
+import { Check, ChevronDown, Plus, X } from "lucide-react";
+import type { ReactNode } from "react";
 import {
   addShoppingExtras,
   deleteShoppingExtra,
@@ -17,6 +18,26 @@ import { useEnumLabels } from "../i18n/enums";
 import { Button, Empty, ErrorBanner, IconButton, Input, Pill } from "./ui";
 
 const LAST_RANGE_KEY = "mp.shoppingRange";
+const EXTRAS = "__extras";
+
+// A section header that folds its lines when tapped.
+function SectionHeader({
+  label, count, collapsed, done, onToggle,
+}: { label: ReactNode; count: ReactNode; collapsed: boolean; done: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className={["shop-cat-header", collapsed && "collapsed", done && "done"].filter(Boolean).join(" ")}
+      aria-expanded={!collapsed}
+      onClick={onToggle}
+    >
+      <span>{label}</span>
+      <span className="shop-cat-count">{count}</span>
+      {done && <Check size={14} />}
+      <ChevronDown size={16} className="shop-cat-chevron" />
+    </button>
+  );
+}
 
 export interface ShoppingRange { start: string; end: string }
 
@@ -55,6 +76,8 @@ export default function ShoppingListBody({
   const [extraName, setExtraName] = useState("");
   const [extraQty, setExtraQty] = useState("");
   const [error, setError] = useState("");
+  // Sections folded or opened by hand; the rest fold once every line is ticked.
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
   const shopKey = `${start}_${end}`;
 
   useEffect(() => {
@@ -87,8 +110,18 @@ export default function ShoppingListBody({
     return () => window.clearInterval(id);
   }, [ready, shopKey]);
 
-  function toggleChecked(lineKey: string) {
+  function toggleFold(section: string, collapsed: boolean) {
+    setFolded((f) => ({ ...f, [section]: !collapsed }));
+  }
+
+  // Ticking the last open line of a section hands it back to auto-fold.
+  function releaseFold(section: string) {
+    setFolded(({ [section]: _, ...rest }) => rest);
+  }
+
+  function toggleChecked(lineKey: string, section: string) {
     const nowChecked = !checked.has(lineKey);
+    if (nowChecked) releaseFold(section);
     setChecked((prev) => {
       const next = new Set(prev);
       if (nowChecked) next.add(lineKey);
@@ -107,6 +140,7 @@ export default function ShoppingListBody({
 
   function toggleExtraChecked(extra: ShoppingExtra) {
     const nowChecked = !extra.checked;
+    if (nowChecked) releaseFold(EXTRAS);
     setExtras((xs) => xs.map((x) => (x.id === extra.id ? { ...x, checked: nowChecked } : x)));
     setShoppingExtraChecked(extra.id, nowChecked).catch((e) => {
       setError(e instanceof Error ? e.message : String(e));
@@ -141,6 +175,9 @@ export default function ShoppingListBody({
   if (!shopping) return <ErrorBanner>{error}</ErrorBanner>;
 
   const extras = shopping.extras ?? [];
+  const extrasTicked = extras.filter((x) => x.checked).length;
+  const extrasDone = extras.length > 0 && extrasTicked === extras.length;
+  const extrasCollapsed = folded[EXTRAS] ?? extrasDone;
   const itemCount = shopping.categories.reduce((n, c) => n + c.items.length, 0) + extras.length;
 
   return (
@@ -151,17 +188,24 @@ export default function ShoppingListBody({
         <Pill>{t("mealplan.shopping.itemCount", { count: itemCount })}</Pill>
       </div>
       {itemCount === 0 && <Empty>{t("mealplan.shopping.noItems")}</Empty>}
-      {shopping.categories.map((cat) => (
+      {shopping.categories.map((cat) => {
+        const ticked = cat.items.filter((it) => checked.has(it.key)).length;
+        const done = ticked === cat.items.length;
+        const collapsed = folded[cat.category] ?? done;
+        return (
         <div key={cat.category} className="mb-2">
-          <div className="shop-cat-header">
-            <span>{el.category(cat.category)}</span>
-            <span className="shop-cat-count">{cat.items.length}</span>
-          </div>
-          {cat.items.map((item) => {
+          <SectionHeader
+            label={el.category(cat.category)}
+            count={ticked ? `${ticked}/${cat.items.length}` : cat.items.length}
+            collapsed={collapsed}
+            done={done}
+            onToggle={() => toggleFold(cat.category, collapsed)}
+          />
+          {!collapsed && cat.items.map((item) => {
             const isChecked = checked.has(item.key);
             return (
               <label key={item.key} className={`shop-row ${isChecked ? "checked" : ""}`}>
-                <input type="checkbox" checked={isChecked} onChange={() => toggleChecked(item.key)} />
+                <input type="checkbox" checked={isChecked} onChange={() => toggleChecked(item.key, cat.category)} />
                 <span className="flex-1">
                   {el.ingredient(item.fdc_id, item.name)}
                   {item.food_id != null && item.note && <span className="tiny muted ml-2">{item.note}</span>}
@@ -174,14 +218,18 @@ export default function ShoppingListBody({
             );
           })}
         </div>
-      ))}
+        );
+      })}
 
       <div className="mb-2">
-        <div className="shop-cat-header">
-          <span>{t("mealplan.shopping.extrasHeading")}</span>
-          <span className="shop-cat-count">{extras.length}</span>
-        </div>
-        {extras.map((extra) => (
+        <SectionHeader
+          label={t("mealplan.shopping.extrasHeading")}
+          count={extrasTicked ? `${extrasTicked}/${extras.length}` : extras.length}
+          collapsed={extrasCollapsed}
+          done={extrasDone}
+          onToggle={() => toggleFold(EXTRAS, extrasCollapsed)}
+        />
+        {!extrasCollapsed && extras.map((extra) => (
           <label key={extra.id} className={`shop-row ${extra.checked ? "checked" : ""}`}>
             <input type="checkbox" checked={extra.checked} onChange={() => toggleExtraChecked(extra)} />
             <span className="flex-1">{extra.name}</span>

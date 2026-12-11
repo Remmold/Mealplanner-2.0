@@ -1714,6 +1714,13 @@ table.table tr:last-child td { border-bottom: none; }
   font-weight: 600;
 }
 .shop-cat-count { font-size: 12px; opacity: 0.75; font-weight: 400; }
+/* Tappable section header that folds its lines; a fully ticked section fades. */
+button.shop-cat-header {
+  width: 100%; border: none; cursor: pointer; text-align: left; align-items: center;
+}
+.shop-cat-header .shop-cat-chevron { margin-left: auto; transition: transform .15s; }
+.shop-cat-header.collapsed .shop-cat-chevron { transform: rotate(-90deg); }
+.shop-cat-header.done { background: var(--sage); opacity: 0.7; }
 
 .shop-row {
   display: flex; align-items: center; gap: var(--space-3);
