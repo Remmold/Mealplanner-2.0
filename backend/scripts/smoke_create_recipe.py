@@ -9,7 +9,11 @@ card and MCP apply use, and checks what was saved: the recipe and its three
 lines, one new product (shared, source custom, created by the user) findable
 in the food search, a recipe image scheduled, no recipe-generation model call
 and no credit debit. Puts it on a far-past date and reads it on the shopping
-list. Then accepts a proposal whose second new product is out of bounds and
+list. Edits its lines with the agent's edit tool (swap to a new product,
+remove, add) and reads the edit on the shopping list; two failing edits (an op
+on a line that's gone, a product insert failing mid-transaction) leave the
+recipe unchanged and create no products. Then accepts a proposal whose second
+new product is out of bounds and
 checks nothing of it is left: no recipe, no lines, no products. Deletes
 everything it created. Exits 1 on the first failed step.
 """
@@ -17,6 +21,7 @@ everything it created. Exits 1 on the first failed step.
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 from datetime import date
 
@@ -38,6 +43,9 @@ CHIPS_SOURCE_ID = "smoke-create-chips"
 NEW_PRODUCT_PREFIX = "Smoke test ny"
 DIP = {"name": f"{NEW_PRODUCT_PREFIX} dipmix", "package_g": 22, "kcal_per_100g": 330,
        "protein_per_100g": 8, "carbs_per_100g": 60, "fat_per_100g": 4}
+EDIT_PRODUCT_PREFIX = f"{NEW_PRODUCT_PREFIX} ändring"
+TACO = {"name": f"{NEW_PRODUCT_PREFIX} tacochips", "package_g": 250, "kcal_per_100g": 480,
+        "protein_per_100g": 7, "carbs_per_100g": 62, "fat_per_100g": 22}
 
 
 class Fail(Exception):
@@ -159,6 +167,8 @@ async def run(user_id: str) -> None:
         check(dip_line is not None and rl.shown_amount(dip_line) == "2 förp (40 g)",
               f"shopping list: 22 g + 10 g of dipmix = whole packs: {dip_line and rl.shown_amount(dip_line)}")
 
+        await edit_lines(user, ctx, household_id, recipe_id, chips)
+
         broken = {"name": BROKEN_RECIPE_NAME, "servings": 4, "meal_type": "dinner", "instructions": [],
                   "lines": [
                       {"label": "ok", "amount": 1, "unit": "forp",
@@ -201,7 +211,109 @@ async def run(user_id: str) -> None:
         await close_pool()
 
 
+async def _saved_lines(user: CurrentUser, recipe_id: str) -> list[tuple]:
+    async with user_tx(user) as conn:
+        rows = await conn.fetch(
+            "SELECT id::text, label, food_id, amount, unit FROM hearth.recipe_ingredients "
+            "WHERE recipe_id = $1::uuid", recipe_id,
+        )
+    return sorted(tuple(r) for r in rows)
+
+
+async def _edit_products() -> int:
+    async with service_tx() as conn:
+        return await conn.fetchval(
+            "SELECT count(*) FROM hearth.foods WHERE name_sv LIKE $1", f"{EDIT_PRODUCT_PREFIX}%")
+
+
+async def edit_lines(user: CurrentUser, ctx: ToolContext, household_id: str, recipe_id: str,
+                     chips: int) -> None:
+    """Edit the recipe's lines in chat: swap a line to a new product, remove a
+    line, add a line; check the card, what is saved and the shopping list. Then
+    two failing edits (an invalid op; a product insert failing mid-transaction)
+    leave the recipe unchanged and create no products."""
+    view = await agent_tools.get_recipe(ctx, recipe_id)
+    ids = dict(re.findall(r"^  - (.+?): .*line_id=([0-9a-f-]{36})\)$", view, re.M))
+    check(set(ids) == {"1 påse nachochips", "1 påse dipmix", "dipmix till gräddfil"},
+          f"the agent's recipe view gives each line an id: {ids}")
+
+    edit = recipe_tools.LineEdit
+    proposal = await recipe_tools.propose_edit_recipe_lines(ctx, recipe_id, [
+        edit(op="swap_product", line_id=ids["1 påse nachochips"], product=recipe_tools.NewProduct(**TACO)),
+        edit(op="remove", line_id=ids["dipmix till gräddfil"]),
+        edit(op="add", label="extra chips", amount=1, unit="forp", product=f"custom:{CHIPS_SOURCE_ID}"),
+    ])
+    check(isinstance(proposal, Proposal), f"the agent's edit tool proposes it: {proposal if isinstance(proposal, str) else 'ok'}")
+    assert isinstance(proposal, Proposal)
+    print("\n".join("        " + s for s in proposal.summary.splitlines()))
+    # (250 g × 480 + 22 g × 330 + 185 g × 500) / 100 / 4 servings = 549.4 kcal
+    check(proposal.summary.splitlines()[1:-1] == [
+        f"- Byt produkt: 1 påse nachochips → {TACO['name']} (ny produkt)",
+        "- Ta bort: dipmix till gräddfil",
+        "- Lägg till: extra chips — 1 förp · Smoke test nachochips",
+    ] and proposal.summary.splitlines()[-1].startswith("Per portion: 549 kcal"), "card says each edit in plain words and the new kcal per portion")
+
+    result, _ = await execute(proposal.kind, user, proposal.params, "sv")
+    async with service_tx() as conn:
+        taco = await conn.fetchval("SELECT id FROM hearth.foods WHERE name_sv = $1", TACO["name"])
+        dip = await conn.fetchval("SELECT id FROM hearth.foods WHERE name_sv = $1", DIP["name"])
+    check(taco is not None, f"accepting creates the new product: {result}")
+    saved = sorted((label, food_id, float(amount), unit) for _, label, food_id, amount, unit
+                   in await _saved_lines(user, recipe_id))
+    check(saved == [("1 påse dipmix", dip, 1.0, "forp"), ("1 påse nachochips", taco, 1.0, "forp"),
+                    ("extra chips", chips, 1.0, "forp")],
+          f"the edited lines are saved: {saved}")
+
+    out = await meals.shopping_list_for_range(DAY, DAY, False, user=user, household_id=household_id)
+    items = {it.key: rl.shown_amount(it) for cat in out.categories for it in cat.items}
+    check((items.get(f"food:{taco}"), items.get(f"food:{chips}"), sum(k.startswith("food:") for k in items))
+          == ("1 förp (250 g)", "1 förp (190 g)", 3),
+          f"the edit lands on the shopping list: {items}")
+
+    before, products_before = await _saved_lines(user, recipe_id), await _edit_products()
+    failed = None
+    try:
+        await execute("recipe.edit_lines", user, {"recipe_id": recipe_id, "edits": [
+            {"op": "add", "label": "ok", "amount": 1, "unit": "forp",
+             "product": {**TACO, "name": f"{EDIT_PRODUCT_PREFIX} giltig"}},
+            {"op": "set_amount", "line_id": ids["dipmix till gräddfil"], "amount": 2},
+        ]}, "sv")
+    except rl.LineError as e:
+        failed = str(e)
+    check(failed is not None and "no line" in failed, f"an op on a line that's gone fails the accept: {failed}")
+    check((await _saved_lines(user, recipe_id), await _edit_products()) == (before, products_before),
+          "it leaves the recipe unchanged and creates no products")
+
+    real_create, calls = recipe_tools._create_product, []
+
+    async def second_insert_fails(conn, body, user_id):
+        calls.append(body.name)
+        if len(calls) == 2:
+            await conn.execute("SELECT 1/0")
+        return await real_create(conn, body, user_id)
+
+    recipe_tools._create_product = second_insert_fails
+    failed = None
+    try:
+        await execute("recipe.edit_lines", user, {"recipe_id": recipe_id, "edits": [
+            {"op": "swap_product", "line_id": ids["1 påse dipmix"],
+             "product": {**DIP, "name": f"{EDIT_PRODUCT_PREFIX} första"}},
+            {"op": "remove", "line_id": ids["1 påse nachochips"]},
+            {"op": "add", "label": "andra", "amount": 1, "unit": "forp",
+             "product": {**TACO, "name": f"{EDIT_PRODUCT_PREFIX} andra"}},
+        ]}, "sv")
+    except Exception as e:  # noqa: BLE001 - the database's own error
+        failed = type(e).__name__
+    finally:
+        recipe_tools._create_product = real_create
+    check(failed is not None and len(calls) == 2,
+          f"the second new product failing mid-transaction fails the accept: {failed}, {calls}")
+    check((await _saved_lines(user, recipe_id), await _edit_products()) == (before, products_before),
+          "the first new product, the swap and the removal are rolled back")
+
+
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")  # the card's arrows on a cp1252 console
     if len(sys.argv) != 2:
         print(__doc__)
         sys.exit(2)

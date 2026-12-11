@@ -144,19 +144,21 @@ def format_recipe_lines(views: list[rl.LineView]) -> str:
     """Product lines as "label: amount unit · product", legacy lines as before."""
     out = []
     for v in views:
+        line_id = f", line_id={v.id}" if v.id else ""
         if v.food_id is not None:
             grams = f"{v.grams:g} g" if v.grams is not None else "unit not on the product"
             out.append(
                 f"  - {v.label or v.name}: {v.amount:g} {v.unit} · "
-                f"{v.name or 'unknown product'} (food_id={v.food_id}, {grams})"
+                f"{v.name or 'unknown product'} (food_id={v.food_id}, {grams}{line_id})"
             )
         else:
-            out.append(f"  - {v.name or f'unknown ({v.fdc_id})'}: {v.grams}g (fdc_id={v.fdc_id})")
+            out.append(f"  - {v.name or f'unknown ({v.fdc_id})'}: {v.grams}g (fdc_id={v.fdc_id}{line_id})")
     return "\n".join(out)
 
 
 async def get_recipe(ctx: ToolContext, recipe_id: str) -> str:
-    """Get full details of a saved recipe: name, servings, ingredients, instructions."""
+    """Get full details of a saved recipe: name, servings, ingredients (each with
+    the line_id propose_edit_recipe_lines takes), instructions."""
     if not _is_uuid(recipe_id):
         return f"Invalid recipe id '{recipe_id}'. Use an exact id from a search result."
     async with user_tx(ctx.user) as conn:
@@ -168,7 +170,7 @@ async def get_recipe(ctx: ToolContext, recipe_id: str) -> str:
         if row is None:
             return f"Recipe {recipe_id} not found."
         ing_rows = await conn.fetch(
-            f"SELECT {rl.LINE_COLS} FROM hearth.recipe_ingredients "
+            f"SELECT id::text AS line_id, {rl.LINE_COLS} FROM hearth.recipe_ingredients "
             "WHERE recipe_id = $1::uuid ORDER BY id",
             recipe_id,
         )

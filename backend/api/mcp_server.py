@@ -133,7 +133,8 @@ _AGENT_INSTRUCTIONS = (
     "plus always-buy items plus free-text extras per Mon–Sun week. To make a week's list, "
     "agree the dinners, put them on the calendar, add anything else with "
     "propose_add_shopping_items, then show it with get_shopping_list. A dinner the household "
-    "doesn't have yet is built with propose_create_recipe, one product per line."
+    "doesn't have yet is built with propose_create_recipe, one product per line; a saved "
+    "recipe's lines are fixed with propose_edit_recipe_lines (line ids from get_recipe)."
 )
 
 # stateless_http: each request stands alone (per-request-JWT model). We briefly went

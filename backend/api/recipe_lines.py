@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from pydantic import ValidationError
 
@@ -41,6 +41,7 @@ class Line:
     unit: str | None = None
     fdc_id: int | None = None
     quantity_g: float | None = None
+    id: str | None = None  # the recipe line row's id, when read from the database
 
     @property
     def is_product(self) -> bool:
@@ -169,6 +170,7 @@ class LineView:
     grams: float | None
     food_id: int | None
     fdc_id: int | None
+    id: str | None = None
 
 
 def view_lines(
@@ -184,13 +186,13 @@ def view_lines(
                 label=line.label, name=product.name if product else None,
                 amount=line.amount, unit=line.unit,
                 grams=round(grams, 1) if grams is not None else None,
-                food_id=line.food_id, fdc_id=None,
+                food_id=line.food_id, fdc_id=None, id=line.id,
             ))
         else:
             views.append(LineView(
                 label=line.label, name=legacy_names.get(line.fdc_id) if line.fdc_id is not None else None,
                 amount=None, unit=None,
-                grams=line.quantity_g, food_id=None, fdc_id=line.fdc_id,
+                grams=line.quantity_g, food_id=None, fdc_id=line.fdc_id, id=line.id,
             ))
     return views
 
@@ -287,8 +289,9 @@ class ProposedLine:
     per100: Per100 | None = None
 
     @property
-    def grams(self) -> float:
-        return self.amount * (1.0 if self.unit == "g" else self.units[self.unit])
+    def grams(self) -> float | None:
+        unit_g = 1.0 if self.unit == "g" else self.units.get(self.unit)
+        return self.amount * unit_g if unit_g is not None else None
 
 
 def new_product_body(raw: dict) -> CustomFoodIn:
@@ -322,28 +325,37 @@ def _bounds_error(e: ValidationError) -> str:
     )
 
 
-def check_line(raw: dict, products: dict[str, Product]) -> ProposedLine:
-    """One proposed line, checked against the products it may name (by food key).
-    Raises LineError saying what to change."""
-    label = str(raw.get("label") or "").strip()
+def _amount(value) -> float:
     try:
-        amount = float(raw.get("amount"))
+        amount = float(value)
     except (TypeError, ValueError):
         raise LineError("amount must be a number") from None
     if not 0 < amount <= AMOUNT_MAX:
         raise LineError(f"amount must be above 0 and at most {AMOUNT_MAX}")
-    unit = str(raw.get("unit") or "").strip()
-    product = raw.get("product")
+    return amount
 
+
+def _check_unit(name: str, units: dict[str, float], unit: str) -> None:
+    if unit != "g" and unit not in units:
+        have = ", ".join(sorted({*units, "g"}))
+        raise LineError(f"{name} has no unit {unit!r}; use one of: {have}")
+
+
+def _product(product, products: dict[str, Product]) -> ProposedLine:
+    """The product a line names (a food key or a new product), as a line
+    without label, amount or unit yet."""
     if isinstance(product, dict):
         try:
             body = new_product_body(product)
         except ValidationError as e:
             raise LineError(f"new product {product.get('name')!r}: {_bounds_error(e)}") from None
-        name, units, food_id = body.name.strip(), new_product_units(body), None
-        per100 = Per100(kcal=body.kcal, protein_g=body.protein_g,
-                        carbs_g=body.carbs_g, fat_g=body.fat_g)
-    elif isinstance(product, str):
+        return ProposedLine(
+            label="", amount=0, unit="", product_name=body.name.strip(),
+            units=new_product_units(body), new_product=body,
+            per100=Per100(kcal=body.kcal, protein_g=body.protein_g,
+                          carbs_g=body.carbs_g, fat_g=body.fat_g),
+        )
+    if isinstance(product, str):
         key = product.strip()
         source, _, source_id = key.partition(":")
         if source == "est":
@@ -353,17 +365,24 @@ def check_line(raw: dict, products: dict[str, Product]) -> ProposedLine:
             )
         if source not in PRODUCT_KEY_SOURCES or not source_id or key not in products:
             raise LineError(f"no product with food key {key!r}; use a food_key from search_foods")
-        body = None
-        found = products[key]
-        name, units, food_id, per100 = found.name, found.units, found.id, found.per100
-    else:
-        raise LineError("product must be a food key from search_foods or a new product")
+        return _existing(products[key])
+    raise LineError("product must be a food key from search_foods or a new product")
 
-    if unit != "g" and unit not in units:
-        have = ", ".join(sorted({*units, "g"}))
-        raise LineError(f"{name} has no unit {unit!r}; use one of: {have}")
-    return ProposedLine(label=label or name, amount=amount, unit=unit, product_name=name,
-                        units=units, food_id=food_id, new_product=body, per100=per100)
+
+def _existing(found: Product) -> ProposedLine:
+    return ProposedLine(label="", amount=0, unit="", product_name=found.name, units=found.units,
+                        food_id=found.id, per100=found.per100)
+
+
+def check_line(raw: dict, products: dict[str, Product]) -> ProposedLine:
+    """One proposed line, checked against the products it may name (by food key).
+    Raises LineError saying what to change."""
+    label = str(raw.get("label") or "").strip()
+    amount = _amount(raw.get("amount"))
+    unit = str(raw.get("unit") or "").strip()
+    target = _product(raw.get("product"), products)
+    _check_unit(target.product_name, target.units, unit)
+    return replace(target, label=label or target.product_name, amount=amount, unit=unit)
 
 
 def check_lines(
@@ -419,6 +438,158 @@ def recipe_card(
 
 
 # ----------------------------------------------------------------------------
+# Editing a recipe's lines in chat: a list of operations on its current lines
+# (by line id). swap_product / set_amount / set_label work on product lines
+# only; remove works on any line; add takes the same shape as a created line.
+# ----------------------------------------------------------------------------
+
+EDIT_OPS = ("swap_product", "set_amount", "set_label", "remove", "add")
+
+_OP_WORDS = {
+    "swap_product": ("Byt produkt", "Swap product"),
+    "set_amount": ("Ändra mängd", "Change amount"),
+    "set_label": ("Ändra text", "Change wording"),
+    "remove": ("Ta bort", "Remove"),
+    "add": ("Lägg till", "Add"),
+}
+
+
+@dataclass(frozen=True)
+class EditedLine:
+    id: str
+    line: ProposedLine | None  # None: a legacy line, kept as it is
+    name: str  # what the card calls the line
+    changed: bool = False
+    removed: bool = False
+
+
+@dataclass(frozen=True)
+class LineEdits:
+    existing: list[EditedLine]
+    added: list[ProposedLine]
+    steps: list[str]  # one plain-words card line per operation
+
+    @property
+    def changed(self) -> list[EditedLine]:
+        return [e for e in self.existing if e.changed and not e.removed]
+
+    @property
+    def removed_ids(self) -> list[str]:
+        return [e.id for e in self.existing if e.removed]
+
+    def nutrition(self, servings: int) -> PortionNutrition | None:
+        kept = [e.line for e in self.existing if not e.removed]
+        if any(ln is None for ln in kept):
+            return None
+        return proposed_nutrition([ln for ln in kept if ln is not None] + self.added, servings)
+
+    def card(self, head: str, servings: int, sv: bool = True) -> str:
+        kcal_line = portion_text(self.nutrition(servings), sv)
+        return "\n".join([head, *(f"- {s}" for s in self.steps), *([kcal_line] if kcal_line else [])])
+
+
+def _amount_text(amount: float, unit: str) -> str:
+    return f"{amount:g} {_unit_text(unit)}"
+
+
+def _new_mark(line: ProposedLine) -> str:
+    return f" {NEW_PRODUCT_MARK}" if line.new_product is not None else ""
+
+
+def _current(line: Line, by_id: dict[int, Product], legacy_names: dict[int, str]) -> EditedLine:
+    assert line.id is not None
+    if not line.is_product:
+        name = line.label or (legacy_names.get(line.fdc_id) if line.fdc_id is not None else None)
+        return EditedLine(id=line.id, line=None, name=name or f"fdc_id={line.fdc_id}")
+    assert line.food_id is not None
+    product = by_id.get(line.food_id) or Product(
+        id=line.food_id, name=f"#{line.food_id}", food_group=None, units={})
+    current = replace(_existing(product), label=line.label or product.name,
+                      amount=line.amount or 0, unit=line.unit or "g")
+    return EditedLine(id=line.id, line=current, name=current.label)
+
+
+def _apply_op(
+    op: dict, lines: dict[str, EditedLine], added: list[ProposedLine],
+    by_key: dict[str, Product], sv: bool,
+) -> str:
+    """Apply one operation to the working line set; returns its card line."""
+    kind = op.get("op")
+    if kind not in EDIT_OPS:
+        raise LineError(f"op must be one of: {', '.join(EDIT_OPS)}")
+    words = _OP_WORDS[kind][0 if sv else 1]
+
+    if kind == "add":
+        line = check_line(op, by_key)
+        added.append(line)
+        return f"{words}: {card_line(line)}"
+
+    line_id = str(op.get("line_id") or "")
+    entry = lines.get(line_id)
+    if entry is None:
+        raise LineError(f"no line {line_id!r} in this recipe; use a line_id from get_recipe")
+    if entry.removed:
+        raise LineError(f"line {entry.name!r} was already removed")
+    if kind == "remove":
+        lines[line_id] = replace(entry, removed=True)
+        return f"{words}: {entry.name}"
+    if entry.line is None:
+        raise LineError(f"{entry.name!r} is a legacy (USDA) line: it can only be removed")
+
+    old = entry.line
+    if kind == "set_label":
+        label = str(op.get("label") or "").strip()
+        if not label:
+            raise LineError("label must not be empty")
+        new = replace(old, label=label)
+        text = f"{words}: {old.label} → {label}"
+    elif kind == "set_amount":
+        unit = str(op.get("unit") or old.unit).strip()
+        _check_unit(old.product_name, old.units, unit)
+        new = replace(old, amount=_amount(op.get("amount")), unit=unit)
+        text = f"{words}: {old.label} {_amount_text(old.amount, old.unit)} → {_amount_text(new.amount, new.unit)}"
+    else:
+        target = _product(op.get("product"), by_key)
+        amount = _amount(op["amount"]) if op.get("amount") is not None else old.amount
+        unit = str(op.get("unit") or old.unit).strip()
+        _check_unit(target.product_name, target.units, unit)
+        new = replace(target, label=old.label, amount=amount, unit=unit)
+        text = f"{words}: {old.label} → {new.product_name}{_new_mark(new)}"
+        if (amount, unit) != (old.amount, old.unit):
+            text += f", {_amount_text(amount, unit)}"
+    lines[line_id] = replace(entry, line=new, name=new.label, changed=True)
+    return text
+
+
+def apply_edits(
+    current: list[Line], ops: list[dict], by_id: dict[int, Product],
+    by_key: dict[str, Product], legacy_names: dict[int, str], sv: bool,
+) -> tuple[LineEdits, list[str]]:
+    """The recipe's lines after the operations, in order; errors name the
+    operation (1-based). by_id: the recipe's current products; by_key: the
+    products the operations name by food key."""
+    lines = {ln.id: _current(ln, by_id, legacy_names) for ln in current if ln.id is not None}
+    added: list[ProposedLine] = []
+    steps: list[str] = []
+    errors: list[str] = []
+    if not ops:
+        errors.append("no edits")
+    for i, op in enumerate(ops, 1):
+        try:
+            steps.append(_apply_op(op, lines, added, by_key, sv))
+        except LineError as e:
+            errors.append(f"edit {i} ({op.get('op')}): {e}")
+    edits = LineEdits(existing=list(lines.values()), added=added, steps=steps)
+    if not errors and not added and all(e.removed for e in edits.existing):
+        errors.append("a recipe needs at least one line")
+    return edits, errors
+
+
+def edit_product_keys(ops: list[dict]) -> list[str]:
+    return product_keys([op for op in ops if op.get("op") in ("swap_product", "add")])
+
+
+# ----------------------------------------------------------------------------
 # Loaders: the plain data above, fetched for a reader. `conn` is a user_tx.
 # ----------------------------------------------------------------------------
 
@@ -427,6 +598,7 @@ LINE_COLS = "fdc_id, quantity_g, food_id, amount, unit, label"
 
 def line_from_row(r) -> Line:
     return Line(
+        id=r.get("line_id"),
         label=r["label"],
         food_id=r["food_id"],
         amount=float(r["amount"]) if r["amount"] is not None else None,
