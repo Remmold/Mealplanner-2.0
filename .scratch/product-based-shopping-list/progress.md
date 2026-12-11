@@ -11,6 +11,13 @@
 - 05 resolved: recipe kcal per portion from its products (recipe_lines.recipe_nutrition/proposed_nutrition, card ends with it, agent recipe view, recipe API kcal_per_portion; smoke_create_recipe extended) — 85072a0
 - 06 resolved: edit recipe lines in chat (propose_edit_recipe_lines in both adapters, recipe.edit_lines executor in one transaction, recipe_lines.apply_edits, line ids in the agent's recipe view, smoke_create_recipe extended) — 621f678
 
+## Follow-up: shopping list categories (reported by Andreas 2026-12-11, after ship)
+
+His live list for 11–17 Dec puts 10 of 18 product lines under "Övrigt", and the rest under raw Livsmedelsverket group names ("Krydda", "Kryddning eller extrakt", "Grönsaksprodukter", "Färskost", "Rött kött") instead of store sections. Two causes, both in `backend/api/recipe_lines.py` (line ~118, `category = product.food_group or OTHER_CATEGORY`):
+1. Products created in chat (`recipe_tools._create_product` → `store_food`) never get a food group, so they all fall to "Övrigt".
+2. Product lines use the raw SLV food group, while legacy lines go through `api.ingredients.map_food_group` (USDA groups → store sections), so the two kinds sort into different, inconsistent sections.
+Open decision for Andreas: one store-section list for both kinds (which sections, Swedish names), a mapping from SLV food groups to it, and the agent picking a section for each new product (a fixed list in the tool schema). Then backfill the 10 products he has (tomater, kålmix, lövbiff, béarnaise, kebabsås, gräddfil, nachochips, riven ost, tacosås, tortillabröd).
+
 ## Conductor notes (pass to the next ticket prompts)
 
 - Review base for ticket 05: 940deb5 (then each ticket's last commit).
