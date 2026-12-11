@@ -3370,6 +3370,8 @@ h1 { letter-spacing: -0.02em; }
 .app-header-row { flex-wrap: nowrap; }
 .account-btn { position: relative; width: 40px; height: 40px; color: var(--taupe); margin-left: auto; }
 @media (min-width: 769px) { .nav + .account-btn { margin-left: 0; } }
+/* Five tabs plus the tagline overflow a narrow desktop header. */
+@media (min-width: 769px) and (max-width: 1000px) { .brand-tag { display: none; } }
 .tab { white-space: nowrap; }
 .account-btn-dot {
   position: absolute; top: 6px; right: 6px; width: 8px; height: 8px;
