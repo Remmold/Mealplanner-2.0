@@ -27,3 +27,6 @@
 - Rollback hazard: once product lines exist, the old backend's recipe readers call float() on NULL grams, so /recipes and get_recipe 500 for that household — rolling back the backend means deleting product lines first.
 - New migrations to apply on live with the rest: 20261214120000 (tick key at most 10 digits) and 20261214120100 (pending card status `executing`, claimed on accept).
 - Ship-gate review fixes (items 1-7): 50d4e43
+- Ship tier green on e5bacd6 (2026-12-11): pytest 160 passed, ruff clean on all branch .py files, tsc + vite build ok, fresh testdb: upgrade-check, smoke_shopping, smoke_create_recipe, check all passed.
+- Lane 2: `C:\projects\test-flows\Mealplanner-2.0\product-based-shopping-list.md` (run 2026-12-11-A, on live after deploy).
+- Waiting on Andreas: go to apply migrations 20261212120000, 20261213120000, 20261214120000, 20261214120100 on live, then merge + push to main (deploys).
