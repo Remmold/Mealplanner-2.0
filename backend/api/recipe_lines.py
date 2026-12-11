@@ -17,10 +17,10 @@ from pydantic import ValidationError
 from api.food_catalog import _FOOD_COLS, CustomFoodIn, food_from_row, packaged_servings
 from api.models import ShoppingListItem
 from api.servings import UNITS, Food, Per100
+from api.store_sections import SECTION_ORDER, section_for_product
 
 # Shopping list display unit, in order of preference, with its list label.
 SHOPPING_UNITS: tuple[tuple[str, str], ...] = (("forp", "förp"), ("st", "st"))
-OTHER_CATEGORY = "Övrigt"
 GRAMS_STEP = 10
 
 
@@ -31,6 +31,7 @@ class Product:
     food_group: str | None
     units: dict[str, float]  # unit code -> grams of one
     per100: Per100 | None = None
+    section: str | None = None  # the store section saved on the product
 
 
 @dataclass(frozen=True)
@@ -115,7 +116,9 @@ def product_shopping_lines(
     for food_id, total in totals.items():
         product = products.get(food_id)
         name = product.name if product else (total.labels[0] if total.labels else f"#{food_id}")
-        category = (product.food_group if product else None) or OTHER_CATEGORY
+        category = section_for_product(
+            product.section if product else None, product.food_group if product else None, name,
+        )
         unresolved = [(unit, _ceil(amount)) for unit, amount in total.unresolved.items()]
 
         if total.grams > 0 or not unresolved:
@@ -264,7 +267,8 @@ def portion_text(n: PortionNutrition | None, sv: bool) -> str | None:
 # A proposed line set (create recipe in chat): each line is
 # {label, amount, unit, product}, product being a food key from the food search
 # or a new product {name, brand?, package_g?, portion_g?, kcal_per_100g,
-# protein/carbs/fat_per_100g, is_drink?} checked with the tracker's own bounds.
+# protein/carbs/fat_per_100g, is_drink?, section} checked with the tracker's own
+# bounds; a section outside the store sections is dropped (the list says other).
 # ----------------------------------------------------------------------------
 
 PRODUCT_KEY_SOURCES = ("slv", "off", "custom")
@@ -291,6 +295,7 @@ class ProposedLine:
     food_id: int | None = None  # an existing product
     new_product: CustomFoodIn | None = None  # a product accepting will create
     per100: Per100 | None = None
+    section: str | None = None  # the new product's store section
 
     @property
     def grams(self) -> float | None:
@@ -365,6 +370,7 @@ def _product(product, products: dict[str, Product]) -> ProposedLine:
         return ProposedLine(
             label="", amount=0, unit="", product_name=body.name.strip(),
             units=new_product_units(body), new_product=body,
+            section=product.get("section") if product.get("section") in SECTION_ORDER else None,
             per100=Per100(kcal=body.kcal, protein_g=body.protein_g,
                           carbs_g=body.carbs_g, fat_g=body.fat_g),
         )
@@ -633,7 +639,8 @@ def line_from_row(r) -> Line:
 def _product_from_row(r) -> Product:
     food = food_from_row(r)
     return Product(id=r["id"], name=food.name, food_group=r["food_group"],
-                   units={s.unit: s.grams for s in food.servings}, per100=food.per100)
+                   units={s.unit: s.grams for s in food.servings}, per100=food.per100,
+                   section=r["shop_section"])
 
 
 async def load_products(conn, food_ids) -> dict[int, Product]:
@@ -641,7 +648,7 @@ async def load_products(conn, food_ids) -> dict[int, Product]:
     if not ids:
         return {}
     rows = await conn.fetch(
-        f"SELECT id, food_group, {_FOOD_COLS} FROM hearth.foods WHERE id = ANY($1::bigint[])", ids,
+        f"SELECT id, food_group, shop_section, {_FOOD_COLS} FROM hearth.foods WHERE id = ANY($1::bigint[])", ids,
     )
     return {r["id"]: _product_from_row(r) for r in rows}
 
@@ -652,7 +659,7 @@ async def load_products_by_key(conn, keys) -> dict[str, Product]:
     if not wanted:
         return {}
     rows = await conn.fetch(
-        f"SELECT id, food_group, {_FOOD_COLS} FROM hearth.foods "
+        f"SELECT id, food_group, shop_section, {_FOOD_COLS} FROM hearth.foods "
         "WHERE (source, source_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))",
         [s for s, _ in wanted], [i for _, i in wanted],
     )

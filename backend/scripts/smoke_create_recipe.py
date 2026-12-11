@@ -46,10 +46,10 @@ BROKEN_RECIPE_NAME = "Smoke test: trasigt recept"
 CHIPS_SOURCE_ID = "smoke-create-chips"
 NEW_PRODUCT_PREFIX = "Smoke test ny"
 DIP = {"name": f"{NEW_PRODUCT_PREFIX} dipmix", "package_g": 22, "kcal_per_100g": 330,
-       "protein_per_100g": 8, "carbs_per_100g": 60, "fat_per_100g": 4}
+       "protein_per_100g": 8, "carbs_per_100g": 60, "fat_per_100g": 4, "section": "spices"}
 EDIT_PRODUCT_PREFIX = f"{NEW_PRODUCT_PREFIX} ändring"
 TACO = {"name": f"{NEW_PRODUCT_PREFIX} tacochips", "package_g": 250, "kcal_per_100g": 480,
-        "protein_per_100g": 7, "carbs_per_100g": 62, "fat_per_100g": 22}
+        "protein_per_100g": 7, "carbs_per_100g": 62, "fat_per_100g": 22, "section": "snacks"}
 
 
 class Fail(Exception):
@@ -123,13 +123,14 @@ async def run(user_id: str) -> None:
                 recipe_id,
             )
             new_products = await conn.fetch(
-                "SELECT id, source, created_by::text AS created_by FROM hearth.foods "
+                "SELECT id, source, created_by::text AS created_by, shop_section FROM hearth.foods "
                 "WHERE name_sv = $1", DIP["name"],
             )
         check(len(new_products) == 1, f"the new product on two lines is created once: {len(new_products)}")
         dip = new_products[0]
         check((dip["source"], dip["created_by"]) == ("custom", user_id),
               "new product is shared, source custom, created by the user")
+        check(dip["shop_section"] == "spices", f"new product keeps the section the chat picked: {dip['shop_section']}")
         saved = sorted((r["label"], r["food_id"], float(r["amount"]), r["unit"]) for r in rows)
         check(saved == [("1 påse dipmix", dip["id"], 1.0, "forp"),
                         ("1 påse nachochips", chips, 1.0, "forp"),
@@ -271,6 +272,9 @@ async def edit_lines(user: CurrentUser, ctx: ToolContext, household_id: str, rec
 
     out = await meals.shopping_list_for_range(DAY, DAY, False, user=user, household_id=household_id)
     items = {it.key: rl.shown_amount(it) for cat in out.categories for it in cat.items}
+    sections = {it.key: cat.category for cat in out.categories for it in cat.items}
+    check(sections.get(f"food:{taco}") == "snacks",
+          f"a product the edit created sorts under its picked section: {sections.get(f'food:{taco}')}")
     check((items.get(f"food:{taco}"), items.get(f"food:{chips}"), sum(k.startswith("food:") for k in items))
           == ("1 förp (250 g)", "1 förp (190 g)", 3),
           f"the edit lands on the shopping list: {items}")
@@ -291,11 +295,11 @@ async def edit_lines(user: CurrentUser, ctx: ToolContext, household_id: str, rec
 
     real_create, calls = recipe_tools._create_product, []
 
-    async def second_insert_fails(conn, body, user_id):
-        calls.append(body.name)
+    async def second_insert_fails(conn, line, user_id):
+        calls.append(line.new_product.name)
         if len(calls) == 2:
             await conn.execute("SELECT 1/0")
-        return await real_create(conn, body, user_id)
+        return await real_create(conn, line, user_id)
 
     recipe_tools._create_product = second_insert_fails
     failed = None

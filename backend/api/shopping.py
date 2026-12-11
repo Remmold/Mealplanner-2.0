@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 from api import recipe_lines as rl
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, user_tx
+from api.store_sections import SECTION_ORDER, section_for_category, section_for_usda_group
 from api.models import (
     ShoppingExtraIn,
     ShoppingExtraOut,
@@ -52,6 +53,7 @@ async def _usda_meta_for(
         r["fdc_id"]: {
             "name": clean_usda_name(r["description"]),
             "category": map_food_group(r["food_group"]),
+            "food_group": r["food_group"],
         }
         for r in rows
     }
@@ -184,30 +186,30 @@ async def generate_shopping_list(
         if not totals_g and not product_items:
             return ShoppingListOut(categories=[], missing_recipes=missing)
 
-        # Resolve names + categories.
+        # Resolve names + store sections.
         meta: dict[int, dict] = {}
         for fdc_id in totals_g:
             if fdc_id in curated:
                 meta[fdc_id] = {
                     "name": curated[fdc_id]["simple_name"],
-                    "category": curated[fdc_id]["category"],
+                    "category": section_for_category(curated[fdc_id]["category"]),
                 }
         # USDA fallback for anything not in curated.
         missing_ids = [fid for fid in totals_g if fid not in meta]
         if missing_ids:
-            meta.update(await _usda_meta_for(conn, missing_ids))
+            for fdc_id, info in (await _usda_meta_for(conn, missing_ids)).items():
+                meta[fdc_id] = {**info, "category": section_for_usda_group(info["food_group"])}
 
     grouped: dict[str, list[ShoppingListItem]] = defaultdict(list)
     for item in [*legacy_items(totals_g, sources, notes, meta, units), *product_items]:
         grouped[item.category].append(item)
 
-    DEFAULT_SORT = 9999
     categories = []
     for category, items in grouped.items():
         items.sort(key=lambda it: it.name.lower())
         categories.append(ShoppingListCategory(
             category=category,
-            sort_index=layout.get(category, DEFAULT_SORT),
+            sort_index=layout.get(category, SECTION_ORDER.get(category, len(SECTION_ORDER))),
             items=items,
         ))
     categories.sort(key=lambda c: (c.sort_index, c.category))

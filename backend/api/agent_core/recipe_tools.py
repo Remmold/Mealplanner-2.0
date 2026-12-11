@@ -21,6 +21,7 @@ from api.auth import CurrentUser
 from api.db import user_tx
 from api.food_catalog import custom_row, store_food
 from api.ingredients import load_all_curated_meta
+from api.store_sections import SECTIONS, SectionId
 
 ExecResult = tuple[str, dict[str, str]]
 
@@ -38,6 +39,10 @@ class NewProduct(BaseModel):
     carbs_per_100g: float = 0
     fat_per_100g: float = 0
     is_drink: bool = False
+    section: SectionId = Field(description=(
+        "The store section the shopping list puts it under: "
+        + ", ".join(f"{sid} ({sv})" for sid, sv, _ in SECTIONS)
+    ))
 
 
 class RecipeLine(BaseModel):
@@ -69,7 +74,8 @@ async def propose_create_recipe(
     'krossade tomater') and use the food_key of the product that matches what the
     user said; prefer the product the user named (brand, kind, pack). When nothing
     in the list fits, write a new product (name, brand, its pack size in package_g,
-    per-100 g values, estimated when there is no label) instead of substituting a
+    per-100 g values, estimated when there is no label, and the store section the
+    shopping list puts it under) instead of substituting a
     different food. A food_key starting with est: is an earlier estimate, not a
     product: write it as a new product. Leave out anything the user says is at
     home. Each line keeps the recipe's own wording as label and an amount in one
@@ -100,17 +106,19 @@ async def propose_create_recipe(
     )
 
 
-async def _create_product(conn, body, user_id: str) -> int:
+async def _create_product(conn, line: rl.ProposedLine, user_id: str) -> int:
     """The tracker's create-product (shared, source custom, created by the user)
-    on this transaction's connection: the food list is writable only as the
-    service role, so switch to it for the insert and back."""
+    with the line's store section, on this transaction's connection: the food
+    list is writable only as the service role, so switch to it and back."""
     await conn.execute("SET LOCAL role = 'service_role'")
-    row = await store_food(conn, "custom", custom_row(body), created_by=user_id)
-    await conn.execute("SET LOCAL role = 'authenticated'")
-    return await conn.fetchval(
-        "SELECT id FROM hearth.foods WHERE source = 'custom' AND source_id = $1",
-        row["source_id"],
+    row = await store_food(conn, "custom", custom_row(line.new_product), created_by=user_id)
+    food_id = await conn.fetchval(
+        "UPDATE hearth.foods SET shop_section = $2 WHERE source = 'custom' AND source_id = $1 "
+        "RETURNING id",
+        row["source_id"], line.section,
     )
+    await conn.execute("SET LOCAL role = 'authenticated'")
+    return food_id
 
 
 async def save_recipe(user: CurrentUser, p: dict) -> tuple[str, str, str]:
@@ -142,7 +150,7 @@ async def save_recipe(user: CurrentUser, p: dict) -> tuple[str, str, str]:
             if line.new_product is not None:
                 same = json.dumps(raw["product"], sort_keys=True)
                 if same not in created:
-                    created[same] = await _create_product(conn, line.new_product, user.user_id)
+                    created[same] = await _create_product(conn, line, user.user_id)
                 food_id = created[same]
             rows.append((food_id, line.amount, line.unit, line.label))
 
@@ -262,7 +270,7 @@ async def save_line_edits(user: CurrentUser, p: dict) -> str:
                 return line.food_id
             same = line.new_product.model_dump_json()
             if same not in created:
-                created[same] = await _create_product(conn, line.new_product, user.user_id)
+                created[same] = await _create_product(conn, line, user.user_id)
             return created[same]
 
         for e in result.changed:

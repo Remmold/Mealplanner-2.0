@@ -161,12 +161,12 @@ async def product_lines(user: CurrentUser, household_id: str, fdc_id: int) -> No
     async with service_tx() as conn:
         cheese = await conn.fetchval(
             "INSERT INTO hearth.foods (source, source_id, name_sv, food_group, kcal, servings, default_unit) "
-            "VALUES ('custom', $1, 'Smoke test riven ost', 'Ost', 350, $2, 'forp') RETURNING id",
+            "VALUES ('custom', $1, 'Smoke test riven ost', 'Färskost', 350, $2, 'forp') RETURNING id",
             PRODUCT_SOURCE_IDS[0], _servings(forp=300),
         )
         cucumber = await conn.fetchval(
-            "INSERT INTO hearth.foods (source, source_id, name_sv, kcal, servings, default_unit) "
-            "VALUES ('custom', $1, 'Smoke test gurka', 12, $2, 'st') RETURNING id",
+            "INSERT INTO hearth.foods (source, source_id, name_sv, shop_section, kcal, servings, default_unit) "
+            "VALUES ('custom', $1, 'Smoke test gurka', 'produce', 12, $2, 'st') RETURNING id",
             PRODUCT_SOURCE_IDS[1], _servings(st=350),
         )
 
@@ -220,9 +220,11 @@ async def product_lines(user: CurrentUser, household_id: str, fdc_id: int) -> No
           f"product line names the product and has no USDA food: {cheese_line.name}")
     check(rl.shown_amount(cheese_line) == "3 förp (800 g)",
           f"(1 förp + 100 g) x 4/2 portions = whole packs: {rl.shown_amount(cheese_line)}")
-    check(cheese_line.category == "Ost", f"category from the food group: {cheese_line.category}")
-    check((rl.shown_amount(cucumber_line), cucumber_line.category) == ("6 st (2100 g)", "Övrigt"),
-          f"no pack -> whole pieces, no group -> Övrigt: {rl.shown_amount(cucumber_line)}, {cucumber_line.category}")
+    check(cheese_line.category == "cheese", f"section from the food group: {cheese_line.category}")
+    check((rl.shown_amount(cucumber_line), cucumber_line.category) == ("6 st (2100 g)", "produce"),
+          f"no pack -> whole pieces, saved section kept: {rl.shown_amount(cucumber_line)}, {cucumber_line.category}")
+    order = [cat.category for cat in out.categories]
+    check(order.index("produce") < order.index("cheese"), f"sections in walking order: {order}")
     legacy_line = items.get(sh.legacy_line_key(catalog_cache.resolve_fdc_id(fdc_id)))
     check(legacy_line is not None and abs(legacy_line.quantity_g - (200 + 240)) < 0.01,
           f"legacy lines still sum by USDA food beside them: {legacy_line and legacy_line.quantity_g} g")
@@ -235,6 +237,7 @@ async def product_lines(user: CurrentUser, household_id: str, fdc_id: int) -> No
     text = await shopping_tools.get_shopping_list(ctx, START.isoformat(), END.isoformat())
     check("[x] Smoke test riven ost — 3 förp (800 g)" in text, "agent's list shows the product line ticked")
     check("[ ] Smoke test gurka — 6 st (2100 g)" in text, "agent's list shows the pieces line")
+    check("\nOst:" in text and "\nFrukt & grönt:" in text, "agent's list names the sections in Swedish")
 
     async with user_tx(user) as conn:
         api_out = await recipes._build_recipe_out(conn, recipe_id)

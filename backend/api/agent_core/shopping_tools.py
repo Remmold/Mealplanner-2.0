@@ -21,6 +21,7 @@ from api.agent_core.context import Proposal, ToolContext
 from api.auth import CurrentUser
 from api.db import user_tx
 from api.models import ShoppingExtraIn, ShoppingListOut
+from api.store_sections import section_label
 
 
 def _msg(ctx: ToolContext, en: str, sv: str) -> str:
@@ -68,7 +69,7 @@ def format_shopping_list(
 ) -> str:
     lines = [f"Shopping list {start_date} → {end_date}:"]
     for cat in out.categories:
-        lines.append(f"\n{cat.category}:")
+        lines.append(f"\n{section_label(cat.category)}:")
         for it in cat.items:
             mark = "[x]" if it.key in ticked else "[ ]"
             qty = recipe_lines.shown_amount(it)

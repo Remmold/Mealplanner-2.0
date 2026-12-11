@@ -111,12 +111,15 @@ def test_product_lines_are_keyed_by_product_and_carry_no_usda_food():
     assert (item.key, item.food_id, item.fdc_id, item.source) == ("food:1", 1, None, "recipe")
 
 
-def test_category_comes_from_the_food_group_else_ovrigt():
+def test_category_is_the_saved_section_else_the_food_groups_else_other():
     no_group = Product(id=13, name="Chips dip mix", food_group=None, units={"forp": 24, "g": 1})
-    items = _list([_plan(Line(food_id=1, amount=1, unit="forp"), Line(food_id=13, amount=1, unit="forp"))],
-                  [TACO_CHEESE, no_group])
-    assert items["Riven ost tacomix"].category == "Ost"
-    assert items["Chips dip mix"].category == "Övrigt"
+    picked = Product(id=14, name="Tacosås", food_group=None, units={"forp": 230, "g": 1}, section="sauces")
+    items = _list([_plan(Line(food_id=1, amount=1, unit="forp"), Line(food_id=13, amount=1, unit="forp"),
+                         Line(food_id=14, amount=1, unit="forp"))],
+                  [TACO_CHEESE, no_group, picked])
+    assert items["Riven ost tacomix"].category == "cheese"
+    assert items["Chips dip mix"].category == "other"
+    assert items["Tacosås"].category == "sauces"
 
 
 # --- Andreas's three dishes (.design/product-based-shopping-list.md, "His dishes") ---
