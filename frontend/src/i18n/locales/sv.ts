@@ -14,6 +14,7 @@ import { householdSv } from "../sections/household";
 import { profileWizardSv } from "../sections/profileWizard";
 import { tourSv } from "../sections/tour";
 import { dateRangeSv } from "../sections/dateRange";
+import { shoppingTabSv } from "../sections/shoppingTab";
 import { connectorSv } from "../sections/connector";
 import { todaySv } from "../sections/today";
 import { journeySv } from "../sections/journey";
@@ -46,7 +47,7 @@ export const sv: Resources = {
     plan: "Matsedel",
     recipes: "Recept",
     explore: "Utforska",
-    shopping: "Inköp",
+    shopping: "Handla",
     household: "Hushåll",
     brandTag: "ditt kök, planerat",
     signOut: "Logga ut",
@@ -165,6 +166,7 @@ export const sv: Resources = {
   profileWizard: profileWizardSv,
   tour: tourSv,
   dateRange: dateRangeSv,
+  shoppingTab: shoppingTabSv,
   connector: connectorSv,
   today: todaySv,
   journey: journeySv,

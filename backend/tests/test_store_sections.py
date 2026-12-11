@@ -1,18 +1,25 @@
+import asyncio
 import json
 from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
 
 from api.agent_core.recipe_tools import NewProduct
 from api.ingredients import FOOD_GROUP_MAP, VALID_CATEGORIES
 from api.recipe_lines import check_line
+from api.shopping import update_store_layout
 from api.store_sections import (
     CATEGORY_SECTION,
     SECTION_IDS,
     SLV_GROUP_SECTION,
     USDA_GROUP_SECTION,
+    layout_error,
     section_for_category,
     section_for_product,
     section_for_usda_group,
     section_label,
+    section_sort_index,
 )
 
 SLV_SEED = Path(__file__).resolve().parents[1] / "seeds" / "slv_foods.json"
@@ -88,3 +95,26 @@ def test_a_new_products_picked_section_rides_on_the_line():
     assert check_line(raw, {}).section == "sauces"
     raw["product"]["section"] = "bogus"
     assert check_line(raw, {}).section is None
+
+
+def test_a_saved_layout_beats_the_default_walking_order():
+    layout = {"drinks": 0, "produce": 1}
+    ordered = sorted(["produce", "meat", "drinks", "bread"], key=lambda s: section_sort_index(s, layout))
+    assert ordered[:2] == ["drinks", "produce"]
+
+
+def test_without_a_layout_sections_follow_the_walking_order():
+    assert sorted(reversed(SECTION_IDS), key=lambda s: section_sort_index(s, {})) == list(SECTION_IDS)
+
+
+def test_a_layout_must_name_known_sections_once_each():
+    assert layout_error(list(SECTION_IDS)) is None
+    assert layout_error([]) is not None
+    assert "Fruits" in (layout_error(["produce", "Fruits"]) or "")
+    assert layout_error(["produce", "produce"]) is not None
+
+
+def test_saving_an_unknown_section_is_rejected_before_the_database():
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(update_store_layout(["produce", "bogus"], user=None, household_id="x"))
+    assert e.value.status_code == 400

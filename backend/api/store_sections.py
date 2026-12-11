@@ -163,6 +163,23 @@ def section_for_usda_group(food_group: str | None) -> str:
     return USDA_GROUP_SECTION.get(food_group or "", OTHER)
 
 
+def section_sort_index(section: str, layout: dict[str, int]) -> int:
+    """The household's saved position wins, else the default walking order."""
+    return layout.get(section, SECTION_ORDER.get(section, len(SECTION_ORDER)))
+
+
+def layout_error(sections: list[str]) -> str | None:
+    """Why a saved section order is invalid, or None."""
+    if not sections:
+        return "At least one section required"
+    unknown = [s for s in sections if s not in SECTION_ORDER]
+    if unknown:
+        return f"Unknown sections: {', '.join(unknown)}"
+    if len(set(sections)) != len(sections):
+        return "Duplicate sections"
+    return None
+
+
 def section_label(section: str, sv: bool = True) -> str:
     for sid, label_sv, label_en in SECTIONS:
         if sid == section:

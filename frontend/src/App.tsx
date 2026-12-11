@@ -18,7 +18,7 @@ import TermsOfService from "./legal/TermsOfService";
 import { IconButton } from "./components/ui";
 import AccountMenu from "./components/AccountMenu";
 import RecipeBuilder from "./components/RecipeBuilder";
-import ShoppingList from "./components/ShoppingList";
+import ShoppingTab from "./components/ShoppingTab";
 import MealPlan, { type PlanIntent } from "./components/MealPlan";
 import Chat from "./components/Chat";
 import Profile from "./components/Profile";
@@ -29,15 +29,16 @@ import Journey, { type JourneySection } from "./components/Journey";
 
 type Tab = "today" | "journey" | "plan" | "recipe" | "explore" | "shopping" | "profile" | "admin";
 
-// Calorie tracking (Today) is the primary surface, with the week plan (and its
-// shared shopping list) next to it. Recipes, explore and the manual shopping
-// tab are hidden from the nav but kept routable (deep links + chat navigation
-// still reach them) — dormant, not deleted.
+// Calorie tracking (Today) is the primary surface, with the week plan and the
+// shopping list built from it next to it. Recipes and explore are hidden from
+// the nav but kept routable (deep links + chat navigation still reach them).
+// The old manual shopping page (ShoppingList.tsx) is dormant and unrouted.
 // `labelKey` is a const i18n key so the typed t() accepts it directly.
 const TABS = [
   { id: "today",      labelKey: "nav.today" },
   { id: "journey",    labelKey: "nav.journey" },
   { id: "plan",       labelKey: "nav.plan" },
+  { id: "shopping",   labelKey: "nav.shopping" },
   { id: "profile",    labelKey: "nav.household" },
 ] as const satisfies { id: Tab; labelKey: string }[];
 
@@ -356,7 +357,7 @@ export default function App() {
           <MealPlan pendingIntent={planIntent} onIntentConsumed={() => setPlanIntent(null)} />
         )}
         {tab === "explore" && <Explore />}
-        {tab === "shopping" && <ShoppingList />}
+        {tab === "shopping" && <ShoppingTab />}
         {tab === "profile" && <Profile />}
         {tab === "admin" && me.is_admin && <Admin />}
       </main>

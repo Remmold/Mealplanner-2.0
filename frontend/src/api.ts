@@ -515,6 +515,13 @@ export async function fetchIngredientUnits(): Promise<Record<number, IngredientU
   return res.json();
 }
 
+// Every store section id, in the default walking order.
+export async function fetchShoppingSections(): Promise<string[]> {
+  const res = await authFetch(`/shopping-lists/sections`);
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.json();
+}
+
 export async function fetchStoreLayout(): Promise<string[]> {
   const res = await authFetch(`/shopping-lists/store-layout`);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);

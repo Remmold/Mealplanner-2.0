@@ -1,21 +1,14 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { BookOpen, Check, ChefHat, ChevronLeft, ChevronRight, Plus, Sandwich, Save, ShoppingCart, Sparkles, User, Users, X } from "lucide-react";
-import type { FormEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   fetchMeals,
   fetchDayEaters,
   setDayEaters,
-  fetchShoppingChecks,
-  setShoppingCheck,
-  fetchShoppingExtras,
-  addShoppingExtras,
-  setShoppingExtraChecked,
-  deleteShoppingExtra,
   createMeal,
   updateMeal,
   deleteMeal,
-  mealsShoppingList,
   fetchRecipes,
   generateMealPlan,
   regenerateMealPlan,
@@ -27,14 +20,13 @@ import {
   type MealEntry,
   type MealPlan,
   type Recipe,
-  type ShoppingExtra,
-  type ShoppingList,
 } from "../api";
 import { fetchProfile, type ProfileSummary } from "../lib/auth-api";
 import { useEnumLabels } from "../i18n/enums";
 import i18n from "../i18n";
 import { Button, Card, Chip, Empty, ErrorBanner, Field, IconButton, Input, Modal, Pill, Textarea } from "./ui";
 import DateRangePicker from "./DateRangePicker";
+import ShoppingListBody from "./ShoppingListBody";
 import { isoWeek } from "../lib/journeyFormat";
 
 const SLOTS = ["breakfast", "lunch", "dinner"] as const;
@@ -125,13 +117,6 @@ export default function MealPlan({
   const [pickerCell, setPickerCell] = useState<{ date: string; slot: Slot } | null>(null);
   const [pickerQuery, setPickerQuery] = useState("");
 
-  const [shopping, setShopping] = useState<ShoppingList | null>(null);
-  // Line keys ticked off on the current list. Stored on the server per household and
-  // date range, so both of you see each other's ticks while shopping.
-  const [shopChecked, setShopChecked] = useState<Set<string>>(new Set());
-  const [shopKey, setShopKey] = useState("");
-  const [extraName, setExtraName] = useState("");
-  const [extraQty, setExtraQty] = useState("");
   // Nights with an explicit headcount (1 = just me); the rest default to both.
   const [eaters, setEaters] = useState<Record<string, number>>({});
   const [shoppingBusy, setShoppingBusy] = useState(false);
@@ -140,6 +125,8 @@ export default function MealPlan({
   const [shopOpen, setShopOpen] = useState(false);
   const [shopStart, setShopStart] = useState(TODAY_MONDAY);
   const [shopEnd, setShopEnd] = useState(addDays(TODAY_MONDAY, 6));
+  // The range the list below the picker was built for; nonce rebuilds the same range.
+  const [shopBuilt, setShopBuilt] = useState<{ start: string; end: string; nonce: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -348,91 +335,14 @@ export default function MealPlan({
 
   // Builds the list and leaves it on screen inside the open modal — closing is
   // the user's call (they may want to tweak the range and regenerate).
-  async function generateShoppingForRange(start: string, end: string) {
-    setShoppingBusy(true);
-    setError("");
-    try {
-      const key = `${start}_${end}`;
-      setShopping(await mealsShoppingList(start, end));
-      setShopKey(key);
-      setShopChecked(new Set(await fetchShoppingChecks(key).catch(() => [])));
-    } catch (e) {
-      setShopping(null);
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setShoppingBusy(false);
-    }
+  function generateShoppingForRange(start: string, end: string) {
+    setShopBuilt((prev) => ({ start, end, nonce: (prev?.nonce ?? 0) + 1 }));
   }
-
-  function toggleShopChecked(lineKey: string) {
-    const nowChecked = !shopChecked.has(lineKey);
-    setShopChecked((prev) => {
-      const next = new Set(prev);
-      if (nowChecked) next.add(lineKey);
-      else next.delete(lineKey);
-      return next;
-    });
-    setShoppingCheck(shopKey, lineKey, nowChecked).catch((e) => {
-      setError(e instanceof Error ? e.message : String(e));
-      fetchShoppingChecks(shopKey).then((keys) => setShopChecked(new Set(keys))).catch(() => {});
-    });
-  }
-
-  function setExtras(update: (extras: ShoppingExtra[]) => ShoppingExtra[]) {
-    setShopping((prev) => (prev ? { ...prev, extras: update(prev.extras ?? []) } : prev));
-  }
-
-  function toggleExtraChecked(extra: ShoppingExtra) {
-    const checked = !extra.checked;
-    setExtras((xs) => xs.map((x) => (x.id === extra.id ? { ...x, checked } : x)));
-    setShoppingExtraChecked(extra.id, checked).catch((e) => {
-      setError(e instanceof Error ? e.message : String(e));
-      setExtras((xs) => xs.map((x) => (x.id === extra.id ? { ...x, checked: !checked } : x)));
-    });
-  }
-
-  async function removeExtra(extra: ShoppingExtra) {
-    try {
-      await deleteShoppingExtra(extra.id);
-      setExtras((xs) => xs.filter((x) => x.id !== extra.id));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  // New extras go on the week the list starts in.
-  async function addExtra(e: FormEvent) {
-    e.preventDefault();
-    const name = extraName.trim();
-    if (!name || !shopKey) return;
-    try {
-      const added = await addShoppingExtras(shopKey.split("_")[0], [
-        { name, quantity: extraQty.trim() || null },
-      ]);
-      setExtras((xs) => [...xs, ...added]);
-      setExtraName("");
-      setExtraQty("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  // Pick up the other person's ticks and extras while the list is open in the shop.
-  const shopReady = !!shopping;
-  useEffect(() => {
-    if (!shopOpen || !shopReady || !shopKey) return;
-    const [start, end] = shopKey.split("_");
-    const id = window.setInterval(() => {
-      fetchShoppingChecks(shopKey).then((keys) => setShopChecked(new Set(keys))).catch(() => {});
-      fetchShoppingExtras(start, end).then((xs) => setExtras(() => xs)).catch(() => {});
-    }, 8000);
-    return () => window.clearInterval(id);
-  }, [shopOpen, shopReady, shopKey]);
 
   function openShopping(start: string = TODAY_MONDAY, end: string = addDays(TODAY_MONDAY, 6)) {
     setShopStart(start);
     setShopEnd(end);
-    setShopping(null);
+    setShopBuilt(null);
     setError("");
     setShopOpen(true);
   }
@@ -443,7 +353,7 @@ export default function MealPlan({
     const monday = mondayOf(dateIso);
     const sunday = addDays(monday, 6);
     openShopping(monday, sunday);
-    return generateShoppingForRange(monday, sunday);
+    generateShoppingForRange(monday, sunday);
   }
 
   const shopDays = useMemo(() => {
@@ -452,11 +362,6 @@ export default function MealPlan({
     if (Number.isNaN(ms) || ms < 0) return 0;
     return Math.floor(ms / 86_400_000) + 1;
   }, [shopStart, shopEnd]);
-
-  const shopExtras = shopping?.extras ?? [];
-  const shopItemCount = shopping
-    ? shopping.categories.reduce((n, c) => n + c.items.length, 0) + shopExtras.length
-    : 0;
 
   // ---------------------------------------------------------------
   // AI generator wizard (writes through the legacy plan endpoint but the
@@ -1250,93 +1155,17 @@ export default function MealPlan({
               disabled={shoppingBusy || shopDays === 0}
             >
               <ShoppingCart size={14} />{" "}
-              {shoppingBusy ? t("mealplan.toolbar.building") : shopping ? t("mealplan.shopping.regenerate") : t("mealplan.shopping.generate")}
+              {shoppingBusy ? t("mealplan.toolbar.building") : shopBuilt ? t("mealplan.shopping.regenerate") : t("mealplan.shopping.generate")}
             </Button>
           </div>
 
-          {shopping && (
-            <div className="col gap-2 mt-1">
-              <div className="row between items-baseline">
-                <h4 className="m-0">{t("mealplan.shopping.yourList")}</h4>
-                <Pill>{t("mealplan.shopping.itemCount", { count: shopItemCount })}</Pill>
-              </div>
-              {shopItemCount === 0 && (
-                <Empty>{t("mealplan.shopping.noItems")}</Empty>
-              )}
-              {shopping.categories.map((cat) => (
-                <div key={cat.category} className="mb-2">
-                  <div className="shop-cat-header">
-                    <span>{el.category(cat.category)}</span>
-                    <span className="shop-cat-count">{cat.items.length}</span>
-                  </div>
-                  {cat.items.map((item) => {
-                    const isChecked = shopChecked.has(item.key);
-                    return (
-                      <label key={item.key} className={`shop-row ${isChecked ? "checked" : ""}`}>
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleShopChecked(item.key)}
-                        />
-                        <span className="flex-1">
-                          {el.ingredient(item.fdc_id, item.name)}
-                          {item.food_id != null && item.note && <span className="tiny muted ml-2">{item.note}</span>}
-                        </span>
-                        <span className={`shop-qty ${isChecked ? "checked" : ""}`}>{item.display_quantity} {el.unit(item.display_unit)}</span>
-                        {item.display_unit !== "g" && item.quantity_g > 0 && (
-                          <span className="tiny muted">{t("mealplan.shopping.approxGrams", { grams: Math.round(item.quantity_g) })}</span>
-                        )}
-                      </label>
-                    );
-                  })}
-                </div>
-              ))}
-
-              <div className="mb-2">
-                <div className="shop-cat-header">
-                  <span>{t("mealplan.shopping.extrasHeading")}</span>
-                  <span className="shop-cat-count">{shopExtras.length}</span>
-                </div>
-                {shopExtras.map((extra) => (
-                  <label key={extra.id} className={`shop-row ${extra.checked ? "checked" : ""}`}>
-                    <input
-                      type="checkbox"
-                      checked={extra.checked}
-                      onChange={() => toggleExtraChecked(extra)}
-                    />
-                    <span className="flex-1">{extra.name}</span>
-                    {extra.quantity && (
-                      <span className={`shop-qty ${extra.checked ? "checked" : ""}`}>{extra.quantity}</span>
-                    )}
-                    <IconButton
-                      aria-label={t("mealplan.shopping.extraRemove")}
-                      onClick={(e) => { e.preventDefault(); void removeExtra(extra); }}
-                    >
-                      <X size={14} />
-                    </IconButton>
-                  </label>
-                ))}
-                <form className="row gap-2 mt-2 items-center" onSubmit={addExtra}>
-                  <Input
-                    className="flex-1"
-                    value={extraName}
-                    onChange={(e) => setExtraName(e.target.value)}
-                    placeholder={t("mealplan.shopping.extraName")}
-                    maxLength={120}
-                  />
-                  <Input
-                    className="w-100"
-                    value={extraQty}
-                    onChange={(e) => setExtraQty(e.target.value)}
-                    placeholder={t("mealplan.shopping.extraQty")}
-                    maxLength={40}
-                  />
-                  <Button type="submit" size="sm" disabled={!extraName.trim()}>
-                    <Plus size={14} /> {t("mealplan.shopping.extraAdd")}
-                  </Button>
-                </form>
-              </div>
-            </div>
+          {shopBuilt && (
+            <ShoppingListBody
+              start={shopBuilt.start}
+              end={shopBuilt.end}
+              nonce={shopBuilt.nonce}
+              onBusyChange={setShoppingBusy}
+            />
           )}
         </div>
       </Modal>

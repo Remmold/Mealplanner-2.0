@@ -15,7 +15,13 @@ from pydantic import BaseModel, Field, field_validator
 from api import recipe_lines as rl
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, user_tx
-from api.store_sections import SECTION_ORDER, section_for_category, section_for_usda_group
+from api.store_sections import (
+    SECTION_IDS,
+    layout_error,
+    section_for_category,
+    section_for_usda_group,
+    section_sort_index,
+)
 from api.models import (
     ShoppingExtraIn,
     ShoppingExtraOut,
@@ -209,7 +215,7 @@ async def generate_shopping_list(
         items.sort(key=lambda it: it.name.lower())
         categories.append(ShoppingListCategory(
             category=category,
-            sort_index=layout.get(category, SECTION_ORDER.get(category, len(SECTION_ORDER))),
+            sort_index=section_sort_index(category, layout),
             items=items,
         ))
     categories.sort(key=lambda c: (c.sort_index, c.category))
@@ -223,6 +229,12 @@ async def generate_shopping_list(
 # ----------------------------------------------------------------------------
 # Store layout (per-household category ordering)
 # ----------------------------------------------------------------------------
+
+
+@router.get("/sections", response_model=list[str])
+async def list_sections():
+    """Every store section id in the default walking order."""
+    return list(SECTION_IDS)
 
 
 @router.get("/store-layout", response_model=list[str])
@@ -245,8 +257,8 @@ async def update_store_layout(
     user: CurrentUser = Depends(get_current_user),
     household_id: str = Depends(get_current_household_id),
 ):
-    if not categories:
-        raise HTTPException(400, "At least one category required")
+    if (error := layout_error(categories)) is not None:
+        raise HTTPException(400, error)
     async with user_tx(user) as conn:
         await conn.execute(
             "DELETE FROM hearth.store_layout WHERE household_id = $1::uuid",

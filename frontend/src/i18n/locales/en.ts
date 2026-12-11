@@ -18,6 +18,7 @@ import { householdEn } from "../sections/household";
 import { profileWizardEn } from "../sections/profileWizard";
 import { tourEn } from "../sections/tour";
 import { dateRangeEn } from "../sections/dateRange";
+import { shoppingTabEn } from "../sections/shoppingTab";
 import { connectorEn } from "../sections/connector";
 import { todayEn } from "../sections/today";
 import { journeyEn } from "../sections/journey";
@@ -170,6 +171,7 @@ export const en = {
   profileWizard: profileWizardEn,
   tour: tourEn,
   dateRange: dateRangeEn,
+  shoppingTab: shoppingTabEn,
   connector: connectorEn,
   today: todayEn,
   journey: journeyEn,
