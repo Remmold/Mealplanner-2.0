@@ -179,13 +179,15 @@ async def get_recipe(ctx: ToolContext, recipe_id: str) -> str:
     legacy_names = {fid: info["simple_name"] for fid, info in meta.items()}
     instructions = row["instructions"] if isinstance(row["instructions"], list) else []
     ing_text = format_recipe_lines(rl.view_lines(lines, products, legacy_names))
+    nutrition = rl.portion_text(rl.recipe_nutrition(lines, products, row["servings"]), sv=False)
 
     instr_lines = [f"  {i+1}. {s}" for i, s in enumerate(instructions)]
 
     return (
         f"id={row['id']} | {row['name']} (serves {row['servings']})\n"
         "Ingredients:\n" + (ing_text or "  (none)") + "\n"
-        "Instructions:\n" + ("\n".join(instr_lines) or "  (none)")
+        + (f"{nutrition} (from its products)\n" if nutrition else "")
+        + "Instructions:\n" + ("\n".join(instr_lines) or "  (none)")
     )
 
 

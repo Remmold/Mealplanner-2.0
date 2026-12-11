@@ -22,8 +22,10 @@ from datetime import date
 
 from api import image_gen, meals, recipe_gen
 from api import recipe_lines as rl
+from api import recipes as recipes_api
 from api import tracking as tr
 from api.agent_core import recipe_tools
+from api.agent_core import tools as agent_tools
 from api.agent_core.context import Proposal, ToolContext
 from api.auth import CurrentUser
 from api.db import close_pool, init_pool, service_tx, user_tx
@@ -121,6 +123,18 @@ async def run(user_id: str) -> None:
                         ("1 påse nachochips", chips, 1.0, "forp"),
                         ("dipmix till gräddfil", dip["id"], 10.0, "g")],
               f"the recipe has its three product lines: {saved}")
+
+        # (185 g × 500 + 32 g × 330) / 100 / 4 servings = 257.6 kcal
+        check(proposal.summary.splitlines()[-1].startswith("Per portion: 258 kcal"),
+              f"card ends with kcal per portion: {proposal.summary.splitlines()[-1]}")
+        async with user_tx(user) as conn:
+            api_out = await recipes_api._build_recipe_out(conn, recipe_id, "sv")
+        check(api_out.kcal_per_portion == 258, f"recipe API kcal_per_portion: {api_out.kcal_per_portion}")
+        listed = await recipes_api.list_recipes(user=user, household_id=household_id, locale="sv")
+        check(any(r.id == recipe_id and r.kcal_per_portion == 258 for r in listed),
+              "recipe list API gives the same kcal_per_portion")
+        view = await agent_tools.get_recipe(ctx, recipe_id)
+        check("Per serving: 258 kcal" in view, "the agent's recipe view shows kcal per portion")
 
         hits = await tr.search_foods("smoke test ny dipmix", "sv", user)
         check(any(h.food.name == DIP["name"] for h in hits), "the new product is found by the food search")

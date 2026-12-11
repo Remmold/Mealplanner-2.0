@@ -245,6 +245,8 @@ async def product_lines(user: CurrentUser, household_id: str, fdc_id: int) -> No
                     ("ost till nachos", 100, "g", cheese, "Smoke test riven ost", 100)],
           f"recipe API returns the product lines: {shown}")
     check(sum(1 for i in api_out.ingredients if i.fdc_id == fdc_id) == 2, "recipe API keeps both legacy lines")
+    check(api_out.kcal_per_portion is None,
+          f"a recipe with legacy lines has no kcal_per_portion: {api_out.kcal_per_portion}")
 
     view = await tools.get_recipe(ctx, recipe_id)
     check("  - 1 påse riven ost: 1 forp · Smoke test riven ost (food_id=" in view,

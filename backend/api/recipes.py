@@ -70,22 +70,25 @@ async def _load_ingredient_names(
 
 
 async def _ingredient_outs(
-    conn: asyncpg.Connection, rows_by_recipe: dict[str, list]
-) -> dict[str, list[RecipeIngredientOut]]:
-    """Every recipe's lines, product and legacy alike, through the recipe-line
-    core; names and products are fetched once for all recipes."""
+    conn: asyncpg.Connection, rows_by_recipe: dict[str, list], servings: dict[str, int],
+) -> dict[str, tuple[list[RecipeIngredientOut], int | None]]:
+    """Every recipe's lines, product and legacy alike, and its kcal per portion,
+    through the recipe-line core; names and products are fetched once for all recipes."""
     lines = {rid: [rl.line_from_row(r) for r in rows] for rid, rows in rows_by_recipe.items()}
     flat = [ln for ls in lines.values() for ln in ls]
     names = await _load_ingredient_names(conn, [ln.fdc_id for ln in flat if ln.fdc_id is not None])
     products = await rl.load_products(conn, [ln.food_id for ln in flat if ln.is_product])
     return {
-        rid: [
-            RecipeIngredientOut(
-                fdc_id=v.fdc_id, quantity_g=v.grams, ingredient_name=v.name,
-                food_id=v.food_id, amount=v.amount, unit=v.unit, label=v.label,
-            )
-            for v in rl.view_lines(ls, products, names)
-        ]
+        rid: (
+            [
+                RecipeIngredientOut(
+                    fdc_id=v.fdc_id, quantity_g=v.grams, ingredient_name=v.name,
+                    food_id=v.food_id, amount=v.amount, unit=v.unit, label=v.label,
+                )
+                for v in rl.view_lines(ls, products, names)
+            ],
+            rl.kcal_per_portion(rl.recipe_nutrition(ls, products, servings[rid])),
+        )
         for rid, ls in lines.items()
     }
 
@@ -107,7 +110,9 @@ async def _build_recipe_out(
         "WHERE recipe_id = $1::uuid ORDER BY id",
         recipe_id,
     )
-    ingredients = (await _ingredient_outs(conn, {recipe_id: list(ing_rows)}))[recipe_id]
+    ingredients, kcal = (await _ingredient_outs(
+        conn, {recipe_id: list(ing_rows)}, {recipe_id: row["servings"]},
+    ))[recipe_id]
 
     # instructions is jsonb; the codec returns a Python list directly.
     base_instructions = row["instructions"] if isinstance(row["instructions"], list) else []
@@ -124,6 +129,7 @@ async def _build_recipe_out(
         image_path=row["image_path"],
         created_at=row["created_at"].isoformat() if row["created_at"] else "",
         updated_at=row["updated_at"].isoformat() if row["updated_at"] else "",
+        kcal_per_portion=kcal,
     )
 
 
@@ -175,23 +181,27 @@ async def list_recipes(
         ings_by_recipe: dict[str, list] = {}
         for ir in ing_rows:
             ings_by_recipe.setdefault(ir["recipe_id"], []).append(ir)
-        ingredients = await _ingredient_outs(conn, ings_by_recipe)
+        ingredients = await _ingredient_outs(
+            conn, ings_by_recipe, {r["id"]: r["servings"] for r in recipe_rows},
+        )
 
     out: list[RecipeOut] = []
     for r in recipe_rows:
         base_instr = r["instructions"] if isinstance(r["instructions"], list) else []
         name, instructions = localized(r["name"], base_instr, r["translations"], locale)
+        lines, kcal = ingredients.get(r["id"], ([], None))
         out.append(RecipeOut(
             id=r["id"],
             household_id=str(r["household_id"]),
             name=name,
-            ingredients=ingredients.get(r["id"], []),
+            ingredients=lines,
             instructions=instructions,
             servings=r["servings"],
             meal_type=r["meal_type"],
             image_path=r["image_path"],
             created_at=r["created_at"].isoformat() if r["created_at"] else "",
             updated_at=r["updated_at"].isoformat() if r["updated_at"] else "",
+            kcal_per_portion=kcal,
         ))
     return out
 

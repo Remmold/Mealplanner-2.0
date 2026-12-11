@@ -88,7 +88,7 @@ async def propose_create_recipe(
             else f'Create the recipe "{name}" ({n} servings):')
     return Proposal(
         kind="recipe.create_from_products",
-        summary=rl.recipe_card(head, checked),
+        summary=rl.recipe_card(head, checked, rl.portion_text(rl.proposed_nutrition(checked, n), _sv(ctx))),
         params={
             "name": name.strip(), "servings": n, "meal_type": meal_type,
             "instructions": [s.strip() for s in instructions or [] if s.strip()],

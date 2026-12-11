@@ -8,6 +8,7 @@
 - 02 resolved: shopping list lines carry a key and ticks are stored by line key (migration 20261212120000, smoke_shopping) — 74dcdcf
 - 03 built: product lines on the shopping list (recipe_lines core, migration 20261213120000, recipe API/agent/export/frontend readers, smoke) — screens need a look — 2a6d220
 - 04 resolved: create a recipe in chat from products (propose_create_recipe in both adapters, recipe.create_from_products executor in one transaction, Seam 2 checks in recipe_lines, generate-recipe chat action removed, smoke_create_recipe) — c657155
+- 05 resolved: recipe kcal per portion from its products (recipe_lines.recipe_nutrition/proposed_nutrition, card ends with it, agent recipe view, recipe API kcal_per_portion; smoke_create_recipe extended) — (this commit)
 
 ## Conductor notes (pass to the next ticket prompts)
 

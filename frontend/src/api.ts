@@ -168,6 +168,8 @@ export interface Recipe {
   image_path: string | null;
   created_at: string;
   updated_at: string;
+  /** From its products; null unless every line is a product line. */
+  kcal_per_portion?: number | null;
 }
 
 export async function regenerateRecipeImage(recipeId: string): Promise<void> {

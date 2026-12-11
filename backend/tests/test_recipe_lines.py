@@ -1,7 +1,17 @@
 """The shared recipe-line core (spec Seam 1): product lines on the shopping
 list in whole packs, whole pieces or grams, beside unchanged legacy lines."""
 
-from api.recipe_lines import Line, PlannedRecipe, Product, product_shopping_lines
+import pytest
+
+from api.recipe_lines import (
+    Line,
+    PlannedRecipe,
+    Product,
+    portion_text,
+    product_shopping_lines,
+    recipe_nutrition,
+)
+from api.servings import Per100
 
 TACO_CHEESE = Product(id=1, name="Riven ost tacomix", food_group="Ost",
                       units={"forp": 300, "g": 1})
@@ -208,3 +218,36 @@ def test_agent_shopping_list_shows_product_names_with_packs_and_grams():
     assert "[ ] Nötfärs — 2 förp (1000 g)" in text
     assert "[ ] Avokado — 2 st (400 g)" in text
     assert "Taco shells" not in text
+
+
+# --- kcal (and protein/carbs/fat) per portion from the products ---
+
+CHEESE_N = Product(id=1, name="Riven ost tacomix", food_group="Ost", units={"forp": 300, "g": 1},
+                   per100=Per100(kcal=350, protein_g=25, carbs_g=2, fat_g=28))
+MINCE_N = Product(id=2, name="Nötfärs", food_group="Kött", units={"g": 1},
+                  per100=Per100(kcal=200, protein_g=20, carbs_g=0, fat_g=13))
+PRODUCTS_N = {1: CHEESE_N, 2: MINCE_N}
+
+
+def test_an_all_product_recipe_has_kcal_and_macros_per_portion_from_its_products():
+    lines = [Line(food_id=1, amount=1, unit="forp"), Line(food_id=2, amount=500, unit="g")]
+    n = recipe_nutrition(lines, PRODUCTS_N, servings=4)
+    assert n is not None
+    assert (n.kcal, n.protein_g, n.carbs_g, n.fat_g) == pytest.approx((512.5, 43.75, 1.5, 37.25))
+    assert portion_text(n, sv=True) == "Per portion: 513 kcal · 44 g protein · 2 g kolhydrater · 37 g fett"
+    assert portion_text(n, sv=False) == "Per serving: 513 kcal · 44 g protein · 2 g carbs · 37 g fat"
+
+
+def test_one_legacy_line_makes_the_recipe_have_no_kcal_per_portion():
+    lines = [Line(food_id=1, amount=1, unit="forp"), Line(fdc_id=169998, quantity_g=200.0)]
+    assert recipe_nutrition(lines, PRODUCTS_N, servings=4) is None
+
+
+def test_a_unit_the_product_no_longer_has_makes_the_recipe_have_no_kcal_per_portion():
+    lines = [Line(food_id=1, amount=1, unit="burk"), Line(food_id=2, amount=500, unit="g")]
+    assert recipe_nutrition(lines, PRODUCTS_N, servings=4) is None
+
+
+def test_a_recipe_with_no_lines_has_no_kcal_per_portion():
+    assert recipe_nutrition([], PRODUCTS_N, servings=4) is None
+    assert portion_text(None, sv=True) is None

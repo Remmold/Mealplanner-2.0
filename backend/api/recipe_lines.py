@@ -30,6 +30,7 @@ class Product:
     name: str
     food_group: str | None
     units: dict[str, float]  # unit code -> grams of one
+    per100: Per100 | None = None
 
 
 @dataclass(frozen=True)
@@ -195,6 +196,69 @@ def view_lines(
 
 
 # ----------------------------------------------------------------------------
+# Nutrition per portion of a recipe whose lines are all product lines:
+# Σ line grams × product per-100 g ÷ 100 ÷ servings. Any legacy or
+# unresolvable line (or a product without values) means there is none.
+# ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PortionNutrition:
+    kcal: float
+    protein_g: float
+    carbs_g: float
+    fat_g: float
+
+
+def _per_portion(
+    parts: list[tuple[float | None, Per100 | None]], servings: int,
+) -> PortionNutrition | None:
+    known = [(g, p) for g, p in parts if g is not None and p is not None]
+    if not parts or len(known) < len(parts) or servings < 1:
+        return None
+
+    def total(value) -> float:
+        return sum(g * value(p) for g, p in known) / 100 / servings
+
+    return PortionNutrition(kcal=total(lambda p: p.kcal), protein_g=total(lambda p: p.protein_g),
+                            carbs_g=total(lambda p: p.carbs_g), fat_g=total(lambda p: p.fat_g))
+
+
+def recipe_nutrition(
+    lines: list[Line], products: dict[int, Product], servings: int,
+) -> PortionNutrition | None:
+    parts: list[tuple[float | None, Per100 | None]] = []
+    for line in lines:
+        if not line.is_product:
+            return None
+        assert line.food_id is not None
+        product = products.get(line.food_id)
+        parts.append((line_grams(line, product), product.per100 if product else None))
+    return _per_portion(parts, servings)
+
+
+def proposed_nutrition(lines: list[ProposedLine], servings: int) -> PortionNutrition | None:
+    return _per_portion([(ln.grams, ln.per100) for ln in lines], servings)
+
+
+def _whole(value: float) -> int:
+    return math.floor(value + 0.5)  # half up: 512.5 kcal shows 513
+
+
+def kcal_per_portion(n: PortionNutrition | None) -> int | None:
+    return _whole(n.kcal) if n is not None else None
+
+
+def portion_text(n: PortionNutrition | None, sv: bool) -> str | None:
+    """ "Per portion: 513 kcal · 44 g protein · 2 g kolhydrater · 37 g fett"."""
+    if n is None:
+        return None
+    head, carbs, fat = ("Per portion", "kolhydrater", "fett") if sv else ("Per serving", "carbs", "fat")
+    return (f"{head}: {_whole(n.kcal)} kcal · {_whole(n.protein_g)} g protein · "
+            f"{_whole(n.carbs_g)} g {carbs} · {_whole(n.fat_g)} g {fat}")
+
+
+# ----------------------------------------------------------------------------
 # A proposed line set (create recipe in chat): each line is
 # {label, amount, unit, product}, product being a food key from the food search
 # or a new product {name, brand?, package_g?, portion_g?, kcal_per_100g,
@@ -220,6 +284,7 @@ class ProposedLine:
     units: dict[str, float]
     food_id: int | None = None  # an existing product
     new_product: CustomFoodIn | None = None  # a product accepting will create
+    per100: Per100 | None = None
 
     @property
     def grams(self) -> float:
@@ -276,6 +341,8 @@ def check_line(raw: dict, products: dict[str, Product]) -> ProposedLine:
         except ValidationError as e:
             raise LineError(f"new product {product.get('name')!r}: {_bounds_error(e)}") from None
         name, units, food_id = body.name.strip(), new_product_units(body), None
+        per100 = Per100(kcal=body.kcal, protein_g=body.protein_g,
+                        carbs_g=body.carbs_g, fat_g=body.fat_g)
     elif isinstance(product, str):
         key = product.strip()
         source, _, source_id = key.partition(":")
@@ -288,7 +355,7 @@ def check_line(raw: dict, products: dict[str, Product]) -> ProposedLine:
             raise LineError(f"no product with food key {key!r}; use a food_key from search_foods")
         body = None
         found = products[key]
-        name, units, food_id = found.name, found.units, found.id
+        name, units, food_id, per100 = found.name, found.units, found.id, found.per100
     else:
         raise LineError("product must be a food key from search_foods or a new product")
 
@@ -296,7 +363,7 @@ def check_line(raw: dict, products: dict[str, Product]) -> ProposedLine:
         have = ", ".join(sorted({*units, "g"}))
         raise LineError(f"{name} has no unit {unit!r}; use one of: {have}")
     return ProposedLine(label=label or name, amount=amount, unit=unit, product_name=name,
-                        units=units, food_id=food_id, new_product=body)
+                        units=units, food_id=food_id, new_product=body, per100=per100)
 
 
 def check_lines(
@@ -347,7 +414,7 @@ def card_line(line: ProposedLine) -> str:
 def recipe_card(
     head: str, lines: list[ProposedLine], kcal_line: str | None = None,
 ) -> str:
-    """The approval card: a heading, every line, then (ticket 05) kcal per portion."""
+    """The approval card: a heading, every line, then kcal per portion."""
     return "\n".join([head, *(f"- {card_line(ln)}" for ln in lines), *([kcal_line] if kcal_line else [])])
 
 
@@ -372,7 +439,7 @@ def line_from_row(r) -> Line:
 def _product_from_row(r) -> Product:
     food = food_from_row(r)
     return Product(id=r["id"], name=food.name, food_group=r["food_group"],
-                   units={s.unit: s.grams for s in food.servings})
+                   units={s.unit: s.grams for s in food.servings}, per100=food.per100)
 
 
 async def load_products(conn, food_ids) -> dict[int, Product]:

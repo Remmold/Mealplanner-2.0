@@ -183,6 +183,8 @@ class RecipeOut(BaseModel):
     image_path: str | None = None
     created_at: str
     updated_at: str
+    # Only when every line is a product line whose unit resolves (spec, Nutrition).
+    kcal_per_portion: int | None = None
 
 
 # --- Shopping list models ---

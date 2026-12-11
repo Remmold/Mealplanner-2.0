@@ -7,10 +7,12 @@ import re
 from pathlib import Path
 
 from api.agent_core import recipe_tools
-from api.recipe_lines import Product, check_lines, recipe_card
+from api.recipe_lines import Product, check_lines, portion_text, proposed_nutrition, recipe_card
+from api.servings import Per100
 
 CHIPS = Product(id=7, name="Nachochips Santa Maria", food_group=None,
-                units={"forp": 185, "g": 1})
+                units={"forp": 185, "g": 1},
+                per100=Per100(kcal=500, protein_g=6, carbs_g=60, fat_g=25))
 PRODUCTS = {"off:7310": CHIPS}
 
 
@@ -80,6 +82,19 @@ def test_the_card_lists_every_line_with_its_product_and_marks_new_products():
         "- riven ost — 200 g · Nachochips Santa Maria",
         "- 1 påse dipmix — 1 förp · Dipmix Santa Maria (ny produkt)",
     ]
+
+
+def test_the_card_ends_with_kcal_per_portion_counting_new_products_values():
+    lines, errors = check_lines([
+        _line(),  # 185 g of chips at 500 kcal
+        _line(label="riven ost", amount=200, unit="g"),  # 200 g more
+        _line(label="1 påse dipmix", product=DIP),  # 22 g of the new product at 330 kcal
+    ], PRODUCTS)
+    assert not errors
+    card = recipe_card('Skapa receptet "Nachos" (4 portioner):', lines,
+                       portion_text(proposed_nutrition(lines, 4), sv=True))
+    # (385 g × 500 + 22 g × 330) / 100 / 4 = 499.4 kcal
+    assert card.splitlines()[-1] == "Per portion: 499 kcal · 6 g protein · 61 g kolhydrater · 24 g fett"
 
 
 def _adapters() -> tuple[set[str], set[str]]:
