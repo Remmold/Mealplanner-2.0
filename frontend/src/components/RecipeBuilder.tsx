@@ -178,7 +178,7 @@ export default function RecipeBuilder({ initialRecipeId, onInitialConsumed }: Re
     image_path: imagePath,
     created_at: "",
     updated_at: "",
-  }), [activeRecipeId, recipeName, items, instructions, servings, mealType, imagePath]);
+  }), [activeRecipeId, recipeName, items, productLines, instructions, servings, mealType, imagePath]);
 
   useEffect(() => {
     fetchIngredientCategories().then(setCategories).catch(() => {});

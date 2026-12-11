@@ -7,8 +7,9 @@ Flow:
    them to `hearth.pending_actions` (RLS-scoped via user_tx) and returns the
    rows to surface in the response.
 3. The UI renders Accept / Reject buttons per pending card.
-4. Accept -> `POST /chat/pending/{id}/accept` -> `execute(...)` dispatches to a
-   per-kind executor, status flips to 'accepted'/'failed'.
+4. Accept -> `POST /chat/pending/{id}/accept` claims the card (status
+   'executing'), `execute(...)` dispatches to a per-kind executor, then status
+   flips to 'accepted'/'failed'.
 5. Reject -> `POST /chat/pending/{id}/reject` -> status='rejected'.
 
 Read-only tools (list/get/search) run inline; they don't need approval.
@@ -448,10 +449,20 @@ _EXECUTORS = {
 }
 
 
+class OutOfDateCard(Exception):
+    """A card of a kind the agent no longer proposes (made before an update)."""
+
+
+def out_of_date_text(locale: str) -> str:
+    if (locale or "en").lower().startswith("sv"):
+        return "Förslaget är inaktuellt. Be om det igen."
+    return "This suggestion is out of date. Please ask again."
+
+
 async def execute(kind: str, user: CurrentUser, params: dict, locale: str = "en") -> ExecResult:
     fn = _EXECUTORS.get(kind)
     if not fn:
-        return f"Unknown action kind '{kind}'.", {}
+        raise OutOfDateCard(f"Unknown action kind '{kind}'.")
     # Only executors that render a user-facing result (profile.*) take a locale;
     # the rest keep their (user, params) signature.
     if "locale" in inspect.signature(fn).parameters:
@@ -493,12 +504,30 @@ async def accept_pending(
     if p["status"] != "pending":
         raise HTTPException(409, f"Already {p['status']}")
 
+    # Claim the card before running it, so a second accept (double click, two
+    # devices) finds it taken and never executes it again.
+    async with user_tx(user) as conn:
+        claimed = await conn.fetchval(
+            """
+            UPDATE hearth.pending_actions SET status = 'executing'
+            WHERE id = $1::uuid AND status = 'pending'
+            RETURNING id
+            """,
+            pid,
+        )
+    if claimed is None:
+        raise HTTPException(409, "Already handled")
+
     params = p["params"] if isinstance(p["params"], dict) else {}
 
     created: dict[str, str] = {}
     try:
         result, created = await execute(p["kind"], user, params, locale)
         status = "accepted"
+    except OutOfDateCard:
+        log.warning("[pending] out-of-date kind %s for pid=%s", p["kind"], pid)
+        result = out_of_date_text(locale)
+        status = "failed"
     except Exception as e:
         log.exception("[pending] execute(%s) failed for pid=%s", p["kind"], pid)
         result = f"Execution failed: {e}"
@@ -532,14 +561,17 @@ async def reject_pending(
     if p["status"] != "pending":
         raise HTTPException(409, f"Already {p['status']}")
     async with user_tx(user) as conn:
-        await conn.execute(
+        rejected = await conn.fetchval(
             """
             UPDATE hearth.pending_actions
             SET status = 'rejected', resolved_at = now()
-            WHERE id = $1::uuid
+            WHERE id = $1::uuid AND status = 'pending'
+            RETURNING id
             """,
             pid,
         )
+    if rejected is None:
+        raise HTTPException(409, "Already handled")
     return ResolveResponse(id=pid, status="rejected", result=None, created=None)
 
 

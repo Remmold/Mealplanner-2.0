@@ -78,7 +78,7 @@ async def propose_create_recipe(
     dinner. The user approves the whole recipe on one card; new products are
     created only when they accept."""
     raws = [ln.model_dump() for ln in lines]
-    errors = rl.check_recipe(name, servings, meal_type)
+    errors = rl.check_recipe(name, servings, meal_type, instructions)
     async with user_tx(ctx.user) as conn:
         products = await rl.load_products_by_key(conn, rl.product_keys(raws))
     checked, line_errors = rl.check_lines(raws, products)
@@ -117,7 +117,7 @@ async def save_recipe(user: CurrentUser, p: dict) -> tuple[str, str, str]:
     """New products, then the recipe and its lines, in one transaction: any
     failing line rolls back everything. Returns (recipe_id, name, household_id)."""
     raws = p["lines"]
-    errors = rl.check_recipe(p["name"], p["servings"], p.get("meal_type"))
+    errors = rl.check_recipe(p["name"], p["servings"], p.get("meal_type"), p.get("instructions"))
     if not raws:
         errors.append("a recipe needs at least one line")
     if errors:

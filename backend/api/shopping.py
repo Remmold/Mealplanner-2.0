@@ -10,7 +10,7 @@ from uuid import UUID
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from api import recipe_lines as rl
 from api.auth import CurrentUser, get_current_user
@@ -305,13 +305,22 @@ async def _template_item_out(
     )
 
 
-LINE_KEY_PATTERN = r"^(fdc|food):[0-9]+$"
+LINE_KEY_PATTERN = r"^(fdc|food):[0-9]{1,10}$"
+_FDC_ID_MAX = 2**31 - 1  # shopping_checks.fdc_id is an integer the tick trigger fills
 
 
 class ShoppingCheckIn(BaseModel):
     range_key: str = Field(min_length=1, max_length=40)
     key: str = Field(pattern=LINE_KEY_PATTERN, max_length=40)
     checked: bool
+
+    @field_validator("key")
+    @classmethod
+    def _fdc_id_fits(cls, key: str) -> str:
+        source, _, number = key.partition(":")
+        if source == "fdc" and int(number) > _FDC_ID_MAX:
+            raise ValueError("fdc id out of range")
+        return key
 
 
 async def checked_keys(conn: asyncpg.Connection, range_key: str) -> set[str]:

@@ -12,7 +12,9 @@ and no credit debit. Puts it on a far-past date and reads it on the shopping
 list. Edits its lines with the agent's edit tool (swap to a new product,
 remove, add) and reads the edit on the shopping list; two failing edits (an op
 on a line that's gone, a product insert failing mid-transaction) leave the
-recipe unchanged and create no products. Then accepts a proposal whose second
+recipe unchanged and create no products. Accepts chat cards: an old
+recipe.create card ends failed saying to ask again, and two accepts of one card
+at once run it once. Then accepts a proposal whose second
 new product is out of bounds and
 checks nothing of it is left: no recipe, no lines, no products. Deletes
 everything it created. Exits 1 on the first failed step.
@@ -34,7 +36,9 @@ from api.agent_core import tools as agent_tools
 from api.agent_core.context import Proposal, ToolContext
 from api.auth import CurrentUser
 from api.db import close_pool, init_pool, service_tx, user_tx
+from api import pending_actions as pending
 from api.pending_actions import execute
+from fastapi import HTTPException
 
 DAY = date(2000, 2, 7)
 RECIPE_NAME = "Smoke test: nachos från produkter"
@@ -168,6 +172,7 @@ async def run(user_id: str) -> None:
               f"shopping list: 22 g + 10 g of dipmix = whole packs: {dip_line and rl.shown_amount(dip_line)}")
 
         await edit_lines(user, ctx, household_id, recipe_id, chips)
+        await accept_cards(user, household_id)
 
         broken = {"name": BROKEN_RECIPE_NAME, "servings": 4, "meal_type": "dinner", "instructions": [],
                   "lines": [
@@ -310,6 +315,53 @@ async def edit_lines(user: CurrentUser, ctx: ToolContext, household_id: str, rec
           f"the second new product failing mid-transaction fails the accept: {failed}, {calls}")
     check((await _saved_lines(user, recipe_id), await _edit_products()) == (before, products_before),
           "the first new product, the swap and the removal are rolled back")
+
+
+async def accept_cards(user: CurrentUser, household_id: str) -> None:
+    """The chat card's accept: a card of a kind no longer offered (recipe.create)
+    ends failed saying to ask again; two accepts of one card at once run it once."""
+    async with user_tx(user) as conn:
+        session_id = await conn.fetchval(
+            "INSERT INTO hearth.chat_sessions (household_id, title) VALUES ($1::uuid, $2) "
+            "RETURNING id::text", household_id, "Smoke test: kort")
+
+    async def card(kind: str) -> str:
+        async with user_tx(user) as conn:
+            return await conn.fetchval(
+                "INSERT INTO hearth.pending_actions (session_id, household_id, kind, summary, params) "
+                "VALUES ($1::uuid, $2::uuid, $3, $3, '{}'::jsonb) RETURNING id::text",
+                session_id, household_id, kind)
+
+    runs: list[str] = []
+
+    async def counted(user_: CurrentUser, params: dict) -> tuple[str, dict]:
+        runs.append("run")
+        await asyncio.sleep(0.3)
+        return "done", {}
+
+    pending._EXECUTORS["smoke.count"] = counted
+    try:
+        old = await pending.accept_pending(await card("recipe.create"), locale="sv",
+                                           user=user, household_id=household_id)
+        check((old.status, old.result) == ("failed", pending.out_of_date_text("sv")),
+              f"an old recipe.create card fails saying to ask again: {old.status}, {old.result}")
+
+        pid = await card("smoke.count")
+        both = await asyncio.gather(
+            *(pending.accept_pending(pid, locale="sv", user=user, household_id=household_id)
+              for _ in range(2)),
+            return_exceptions=True,
+        )
+        statuses = [r.status_code if isinstance(r, HTTPException) else getattr(r, "status", repr(r))
+                    for r in both]
+        async with user_tx(user) as conn:
+            final = await conn.fetchval("SELECT status FROM hearth.pending_actions WHERE id = $1::uuid", pid)
+        check(len(runs) == 1 and set(statuses) == {"accepted", 409} and final == "accepted",
+              f"two accepts of one card at once run it once: runs={len(runs)}, {statuses}, {final}")
+    finally:
+        del pending._EXECUTORS["smoke.count"]
+        async with service_tx() as conn:
+            await conn.execute("DELETE FROM hearth.chat_sessions WHERE id = $1::uuid", session_id)
 
 
 def main() -> None:

@@ -268,9 +268,13 @@ def portion_text(n: PortionNutrition | None, sv: bool) -> str | None:
 # ----------------------------------------------------------------------------
 
 PRODUCT_KEY_SOURCES = ("slv", "off", "custom")
+AMOUNT_MIN = 0.01
 AMOUNT_MAX = 10000
 MEAL_TYPES = ("breakfast", "lunch", "dinner")
 SERVINGS_MAX = 50
+TEXT_MAX = 200  # a recipe name or line label
+STEP_MAX = 1000
+STEPS_MAX = 50
 
 
 class LineError(ValueError):
@@ -326,13 +330,22 @@ def _bounds_error(e: ValidationError) -> str:
 
 
 def _amount(value) -> float:
+    """The amount as the recipe stores it (numeric(10,2)), so the card shows
+    what accepting saves."""
     try:
-        amount = float(value)
+        amount = round(float(value), 2)
     except (TypeError, ValueError):
         raise LineError("amount must be a number") from None
-    if not 0 < amount <= AMOUNT_MAX:
-        raise LineError(f"amount must be above 0 and at most {AMOUNT_MAX}")
+    if not AMOUNT_MIN <= amount <= AMOUNT_MAX:
+        raise LineError(f"amount must be at least {AMOUNT_MIN} and at most {AMOUNT_MAX}")
     return amount
+
+
+def _label(value) -> str:
+    label = str(value or "").strip()
+    if len(label) > TEXT_MAX:
+        raise LineError(f"label must be at most {TEXT_MAX} characters")
+    return label
 
 
 def _check_unit(name: str, units: dict[str, float], unit: str) -> None:
@@ -377,7 +390,7 @@ def _existing(found: Product) -> ProposedLine:
 def check_line(raw: dict, products: dict[str, Product]) -> ProposedLine:
     """One proposed line, checked against the products it may name (by food key).
     Raises LineError saying what to change."""
-    label = str(raw.get("label") or "").strip()
+    label = _label(raw.get("label"))
     amount = _amount(raw.get("amount"))
     unit = str(raw.get("unit") or "").strip()
     target = _product(raw.get("product"), products)
@@ -401,10 +414,19 @@ def check_lines(
     return lines, errors
 
 
-def check_recipe(name: str, servings: int, meal_type: str | None) -> list[str]:
+def check_recipe(
+    name: str, servings: int, meal_type: str | None, instructions: list[str] | None = None,
+) -> list[str]:
     errors = []
-    if not (name or "").strip():
+    if not isinstance(name, str) or not name.strip():
         errors.append("the recipe needs a name")
+    elif len(name.strip()) > TEXT_MAX:
+        errors.append(f"the name must be at most {TEXT_MAX} characters")
+    if instructions is not None:
+        if not isinstance(instructions, list) or not all(isinstance(s, str) for s in instructions):
+            errors.append("instructions must be a list of steps")
+        elif len(instructions) > STEPS_MAX or any(len(s) > STEP_MAX for s in instructions):
+            errors.append(f"instructions: at most {STEPS_MAX} steps of at most {STEP_MAX} characters")
     if not 1 <= int(servings) <= SERVINGS_MAX:
         errors.append(f"servings must be 1 to {SERVINGS_MAX}")
     if meal_type is not None and meal_type not in MEAL_TYPES:
@@ -538,7 +560,7 @@ def _apply_op(
 
     old = entry.line
     if kind == "set_label":
-        label = str(op.get("label") or "").strip()
+        label = _label(op.get("label"))
         if not label:
             raise LineError("label must not be empty")
         new = replace(old, label=label)

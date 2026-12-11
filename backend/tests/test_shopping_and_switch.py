@@ -123,6 +123,18 @@ def test_a_tick_names_a_line_key():
             ShoppingCheckIn(range_key="2026-12-14_2026-12-20", key=bad, checked=True)
 
 
+def test_a_tick_key_with_an_id_too_large_for_the_database_is_rejected():
+    import pytest
+    from pydantic import ValidationError
+    from api.shopping import ShoppingCheckIn
+
+    ok = ShoppingCheckIn(range_key="2026-12-14_2026-12-20", key="fdc:2147483647", checked=True)
+    assert ok.key == "fdc:2147483647"
+    for bad in ("fdc:99999999999999999999", "fdc:2147483648", "food:12345678901"):
+        with pytest.raises(ValidationError):
+            ShoppingCheckIn(range_key="2026-12-14_2026-12-20", key=bad, checked=True)
+
+
 def test_agent_list_marks_ticked_lines_by_key():
     from api.models import ShoppingListCategory, ShoppingListOut
 

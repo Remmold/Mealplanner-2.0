@@ -24,3 +24,5 @@
 - Whole-branch review must look at: ticket 04's `_create_product` switching to `service_role` inside the user's transaction and back to `authenticated` (claims kept?); an old pending `recipe.create` card on live returns "Unknown action kind" and is marked accepted.
 - Lane 2 (from 03): a product-line recipe on the calendar → Plan tab shopping panel (name, packs, "(N g)", tick one), hidden recipe editor (view/edit/save keeps product lines), cook mode, hidden Shopping tab. From 04: a create-recipe card in the in-app chat shows its lines on separate lines.
 - Choices 03 made where the spec was silent: an unresolvable line shows as a note on its product's shopping line (`+ 2 påse; <label>`), or alone with 0 g; the hidden editor's save deletes only legacy lines.
+- Rollback hazard: once product lines exist, the old backend's recipe readers call float() on NULL grams, so /recipes and get_recipe 500 for that household — rolling back the backend means deleting product lines first.
+- New migrations to apply on live with the rest: 20261214120000 (tick key at most 10 digits) and 20261214120100 (pending card status `executing`, claimed on accept).

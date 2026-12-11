@@ -128,3 +128,45 @@ def test_the_tool_tells_the_agent_how_to_pick_products():
                  "write a new product", "pack size", "instead of substituting",
                  "at home"):
         assert rule in doc, rule
+
+
+def test_amounts_are_rounded_to_what_the_recipe_stores_and_below_a_hundredth_is_rejected():
+    lines, errors = check_lines([_line(amount=1.256)], PRODUCTS)
+    assert not errors and lines[0].amount == 1.26
+    _, errors = check_lines([_line(amount=0.004)], PRODUCTS)
+    assert len(errors) == 1 and "0.01" in errors[0]
+    lines, errors = check_lines([_line(amount=0.01, unit="g")], PRODUCTS)
+    assert not errors and lines[0].amount == 0.01
+
+
+def test_a_line_label_over_200_characters_is_rejected():
+    _, errors = check_lines([_line(label="x" * 201)], PRODUCTS)
+    assert len(errors) == 1 and "200" in errors[0]
+    _, errors = check_lines([_line(label="x" * 200)], PRODUCTS)
+    assert not errors
+
+
+def test_recipe_name_and_instructions_are_bounded():
+    from api.recipe_lines import check_recipe
+
+    assert check_recipe("Tacos", 4, "dinner", ["Stek färsen."]) == []
+    assert any("200" in e for e in check_recipe("x" * 201, 4, "dinner"))
+    assert check_recipe(None, 4, "dinner")
+    assert check_recipe(42, 4, "dinner")
+    assert check_recipe("Tacos", 4, "dinner", "Stek färsen.")
+    assert check_recipe("Tacos", 4, "dinner", [3])
+    assert check_recipe("Tacos", 4, "dinner", ["x" * 1001])
+    assert check_recipe("Tacos", 4, "dinner", ["steg"] * 51)
+
+
+def test_accepting_a_card_of_a_kind_no_longer_offered_fails_saying_to_ask_again():
+    import pytest
+    from api.auth import CurrentUser
+    from api.pending_actions import OutOfDateCard, execute, out_of_date_text
+
+    user = CurrentUser(user_id="00000000-0000-0000-0000-000000000000", email=None,
+                       raw_token="", claims={})
+    with pytest.raises(OutOfDateCard):
+        asyncio.run(execute("recipe.create", user, {}, "sv"))
+    assert "igen" in out_of_date_text("sv")
+    assert "again" in out_of_date_text("en")

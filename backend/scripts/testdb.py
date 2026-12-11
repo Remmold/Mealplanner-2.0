@@ -3,6 +3,7 @@
     uv run python -m scripts.testdb up      # fresh container, auth stand-in, every migration, seed
     uv run python -m scripts.testdb seed    # (re)seed the test user + household; idempotent
     uv run python -m scripts.testdb check   # app pool connects; seeded user reads its own household
+    uv run python -m scripts.testdb upgrade-check  # like up, proving an old tick survives as fdc:<id>
     uv run python -m scripts.testdb down    # remove the container
 
 Point the backend at it with an override on the command line, never by editing backend/.env:
@@ -131,7 +132,7 @@ def seed() -> None:
     print(f"seeded user {TEST_USER_ID} ({TEST_USER_EMAIL}) in household {TEST_HOUSEHOLD_ID}")
 
 
-def up() -> None:
+def start() -> None:
     down()
     docker(
         "run", "-d", "--name", CONTAINER,
@@ -142,12 +143,60 @@ def up() -> None:
     print(f"started {CONTAINER} ({IMAGE}) on 127.0.0.1:{PORT}")
     wait_ready()
     psql(AUTH_STAND_IN.encode(), "auth stand-in")
-    files = migration_files()
+
+
+def apply(files: list[Path]) -> None:
     for f in files:
         psql(f.read_bytes(), f"migration {f.name}")
         print(f"  applied {f.name}")
+
+
+def up() -> None:
+    start()
+    files = migration_files()
+    apply(files)
     print(f"applied {len(files)} migrations")
     seed()
+    print_usage()
+
+
+TICK_KEY_MIGRATION = "20261212120000_shopping_checks_line_key.sql"
+OLD_TICK_FDC_ID = 171077
+OLD_TICK_RANGE = "2026-12-07_2026-12-13"
+
+
+def query(sql: str) -> str:
+    proc = docker("exec", CONTAINER, "psql", "-U", "postgres", "-d", "postgres", "-tAc", sql)
+    return proc.stdout.decode().strip()
+
+
+def upgrade_check() -> None:
+    """Story 21: a tick saved before ticks were keyed by line survives the
+    migration as the key fdc:<id>. Leaves a fully migrated, seeded database."""
+    files = migration_files()
+    names = [f.name for f in files]
+    if TICK_KEY_MIGRATION not in names:
+        raise Fail(f"{TICK_KEY_MIGRATION} not found")
+    cut = names.index(TICK_KEY_MIGRATION)
+    start()
+    apply(files[:cut])
+    seed()
+    psql(
+        f"insert into hearth.shopping_checks (household_id, range_key, fdc_id) "
+        f"values ('{TEST_HOUSEHOLD_ID}', '{OLD_TICK_RANGE}', {OLD_TICK_FDC_ID});".encode(),
+        "old-style tick",
+    )
+    print(f"  ticked fdc {OLD_TICK_FDC_ID} the old way")
+    apply(files[cut:])
+    keys = query(
+        f"select line_key from hearth.shopping_checks "
+        f"where household_id = '{TEST_HOUSEHOLD_ID}' and range_key = '{OLD_TICK_RANGE}'"
+    )
+    want = f"fdc:{OLD_TICK_FDC_ID}"
+    print(("  ok    " if keys == want else "  FAIL  ") + f"the old tick is now keyed {keys!r}")
+    if keys != want:
+        raise Fail(f"old tick keyed {keys!r}, want {want!r}")
+    print("upgrade-check passed")
     print_usage()
 
 
@@ -206,7 +255,7 @@ def check() -> None:
     print("check passed")
 
 
-COMMANDS = {"up": up, "down": down, "seed": seed, "check": check}
+COMMANDS = {"up": up, "down": down, "seed": seed, "check": check, "upgrade-check": upgrade_check}
 
 
 def main() -> None:

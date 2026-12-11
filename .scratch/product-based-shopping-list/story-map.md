@@ -24,7 +24,7 @@ Each spec user story, the ticket criterion that delivers it, and the test that p
 | 18 extras unchanged | 02 | extras tick by own id, unchanged | extras code untouched; frontend type check |
 | 19 always-buy unchanged | 02 | always-buy ticks as `fdc:<id>` | test_every_legacy_and_always_buy_line_is_keyed_by_its_usda_food, test_legacy_lines_keep_their_current_fields |
 | 20 tick one line only | 02 | ticks by line key | test_a_tick_names_a_line_key; scripts/smoke_shopping.py |
-| 21 existing ticks survive | 02 | migration converts to `fdc:<id>` | one-off migration run on the test database (pre-existing tick became fdc:171077) |
+| 21 existing ticks survive | 02 | migration converts to `fdc:<id>` | `scripts.testdb upgrade-check` (old-style tick inserted before 20261212120000, rest applied, asserts key `fdc:171077`) |
 | 22 same ticks in app and agent | 02 | agent list marks by key | test_agent_list_marks_ticked_lines_by_key; scripts/smoke_shopping.py |
 | 23 agent list shows products + packs | 03 | product lines via shared function the agent uses | test_agent_shopping_list_shows_product_names_with_packs_and_grams; scripts/smoke_shopping.py |
 | 24 agent recipe view shows lines | 03 | agent recipe view criterion | test_agent_recipe_view_shows_product_lines_beside_legacy_lines; scripts/smoke_shopping.py |
