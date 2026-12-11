@@ -19,6 +19,8 @@ export const journeyEn = {
   lost: "lost so far",
   left: "to go",
   goalDate: "goal reached",
+  lostSplit: "Of that, ≈ {{fat}} kg is fat (from what you logged); the other {{water}} kg is mostly water and food in your gut.",
+  trendNote: "Your trend weight is {{kg}} kg. Milestones and stamps follow the trend so water swings don't count.",
 
   // Chart
   chartTitle: "Weight over time",
@@ -172,6 +174,8 @@ export const journeySv: typeof journeyEn = {
   lost: "ner hittills",
   left: "kvar",
   goalDate: "målet nås",
+  lostSplit: "Av det är ≈ {{fat}} kg fett (enligt det du loggat); resten, {{water}} kg, är mest vatten och mat i magen.",
+  trendNote: "Din trendvikt är {{kg}} kg. Delmål och stämplar följer trenden, så vattensvängningar räknas inte.",
 
   chartTitle: "Vikt över tid",
   range8w: "8 veckor",

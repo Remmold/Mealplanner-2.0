@@ -10,13 +10,17 @@ const C = 2 * Math.PI * R;
 // The top of Resan: one progress ring (share of the way from start to goal) and
 // the three numbers that matter — lost, left, weight now — then one line each
 // for the goal date, the next milestone and the everyday-object comparison.
+// The facts are the scale's numbers; the ring and milestones follow the smoothed
+// trend, which lags fast early (mostly water) losses.
 export default function JourneyHero({ journey }: { journey: Journey }) {
   const { t } = useTranslation();
   const f = useFormat();
   const start = journey.start!.kg;
   const goal = journey.goal_kg;
   const now = journey.trend_now_kg ?? start;
-  const lost = Math.max(0, start - now);
+  const scale = journey.weights.at(-1)?.kg ?? start;
+  const lost = Math.max(0, start - scale);
+  const fat = journey.balance ? Math.min(lost, Math.max(0, journey.balance.net_kg)) : null;
   const hasGoal = goal != null && goal < start;
   const progress = hasGoal
     ? Math.min(1, Math.max(0, journey.motivation?.progress ?? (start - now) / (start - goal)))
@@ -44,11 +48,13 @@ export default function JourneyHero({ journey }: { journey: Journey }) {
         )}
         <dl className="hero-facts">
           <div><dt>{t("journey.lost")}</dt><dd className="hero-fact-lead">{f.kg(lost)} kg</dd></div>
-          {hasGoal && <div><dt>{t("journey.left")}</dt><dd>{f.kg(Math.max(0, now - goal))} kg</dd></div>}
-          <div><dt>{t("journey.now")}</dt><dd>{f.kg(now)} kg</dd></div>
+          {hasGoal && <div><dt>{t("journey.left")}</dt><dd>{f.kg(Math.max(0, scale - goal))} kg</dd></div>}
+          <div><dt>{t("journey.now")}</dt><dd>{f.kg(scale)} kg</dd></div>
         </dl>
       </div>
       <ul className="hero-lines">
+        {fat != null && lost > 0 && <li>{t("journey.lostSplit", { fat: f.kg(fat), water: f.kg(lost - fat) })}</li>}
+        {Math.abs(now - scale) >= 0.5 && <li className="muted">{t("journey.trendNote", { kg: f.kg(now) })}</li>}
         {hasGoal && goalDate && <li>{t("journey.heroGoal", { kg: f.kg(goal), date: f.month(goalDate) })}</li>}
         {next && <li>{t("journey.heroNext", { kg: f.kg(Math.max(0, now - next.kg)), station: f.kg(next.kg) })}</li>}
         <li className="muted">{cmp.now ? t("journey.weightOf", { thing: cmp.now.name }) : t("journey.weightOfNone")}</li>
