@@ -6,6 +6,7 @@
 
 - 01 resolved: throwaway local test database (backend/scripts/testdb.py up/down/seed/check, port 55434) — bcbbdbc
 - 02 resolved: shopping list lines carry a key and ticks are stored by line key (migration 20261212120000, smoke_shopping) — 74dcdcf
+- 03 built: product lines on the shopping list (recipe_lines core, migration 20261213120000, recipe API/agent/export/frontend readers, smoke) — screens need a look — COMMIT
 
 ## Conductor notes (pass to the next ticket prompts)
 

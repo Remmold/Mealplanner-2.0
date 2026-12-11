@@ -159,9 +159,17 @@ class GeneratedRecipeOut(BaseModel):
 
 
 class RecipeIngredientOut(BaseModel):
-    fdc_id: int
-    quantity_g: float
+    """A legacy line (fdc_id + quantity_g) or a product line (food_id, amount,
+    unit, label; quantity_g is its grams, null when the unit can't be resolved).
+    ingredient_name is the product's or the USDA food's name."""
+
+    fdc_id: int | None = None
+    quantity_g: float | None = None
     ingredient_name: str | None = None
+    food_id: int | None = None
+    amount: float | None = None
+    unit: str | None = None
+    label: str | None = None
 
 
 class RecipeOut(BaseModel):
@@ -188,7 +196,7 @@ class ShoppingRecipeSelection(BaseModel):
 class ShoppingListItem(BaseModel):
     key: str  # "fdc:<id>" for legacy and always-buy lines, "food:<id>" for product lines
     food_id: int | None = None
-    fdc_id: int
+    fdc_id: int | None = None
     name: str
     category: str
     quantity_g: float

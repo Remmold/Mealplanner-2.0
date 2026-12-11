@@ -15,6 +15,7 @@ from __future__ import annotations
 import uuid
 from datetime import date
 
+from api import recipe_lines as rl
 from api.agent_core.context import Proposal, ToolContext
 from api.db import user_tx
 from api.ingredients import load_all_curated_meta
@@ -139,6 +140,21 @@ async def search_pool_recipes(ctx: ToolContext, query: str) -> str:
     return "\n".join(out)
 
 
+def format_recipe_lines(views: list[rl.LineView]) -> str:
+    """Product lines as "label: amount unit · product", legacy lines as before."""
+    out = []
+    for v in views:
+        if v.food_id is not None:
+            grams = f"{v.grams:g} g" if v.grams is not None else "unit not on the product"
+            out.append(
+                f"  - {v.label or v.name}: {v.amount:g} {v.unit} · "
+                f"{v.name or 'unknown product'} (food_id={v.food_id}, {grams})"
+            )
+        else:
+            out.append(f"  - {v.name or f'unknown ({v.fdc_id})'}: {v.grams}g (fdc_id={v.fdc_id})")
+    return "\n".join(out)
+
+
 async def get_recipe(ctx: ToolContext, recipe_id: str) -> str:
     """Get full details of a saved recipe: name, servings, ingredients, instructions."""
     if not _is_uuid(recipe_id):
@@ -152,28 +168,23 @@ async def get_recipe(ctx: ToolContext, recipe_id: str) -> str:
         if row is None:
             return f"Recipe {recipe_id} not found."
         ing_rows = await conn.fetch(
-            "SELECT fdc_id, quantity_g FROM hearth.recipe_ingredients "
-            "WHERE recipe_id = $1::uuid",
+            f"SELECT {rl.LINE_COLS} FROM hearth.recipe_ingredients "
+            "WHERE recipe_id = $1::uuid ORDER BY id",
             recipe_id,
         )
+        lines = [rl.line_from_row(r) for r in ing_rows]
+        products = await rl.load_products(conn, [ln.food_id for ln in lines if ln.is_product])
 
     meta = load_all_curated_meta()
+    legacy_names = {fid: info["simple_name"] for fid, info in meta.items()}
     instructions = row["instructions"] if isinstance(row["instructions"], list) else []
-
-    ing_lines = []
-    for ing in ing_rows:
-        name = meta.get(ing["fdc_id"], {}).get(
-            "simple_name", f"unknown ({ing['fdc_id']})"
-        )
-        ing_lines.append(
-            f"  - {name}: {float(ing['quantity_g'])}g (fdc_id={ing['fdc_id']})"
-        )
+    ing_text = format_recipe_lines(rl.view_lines(lines, products, legacy_names))
 
     instr_lines = [f"  {i+1}. {s}" for i, s in enumerate(instructions)]
 
     return (
         f"id={row['id']} | {row['name']} (serves {row['servings']})\n"
-        "Ingredients:\n" + ("\n".join(ing_lines) or "  (none)") + "\n"
+        "Ingredients:\n" + (ing_text or "  (none)") + "\n"
         "Instructions:\n" + ("\n".join(instr_lines) or "  (none)")
     )
 

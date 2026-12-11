@@ -1278,9 +1278,12 @@ export default function MealPlan({
                           checked={isChecked}
                           onChange={() => toggleShopChecked(item.key)}
                         />
-                        <span className="flex-1">{el.ingredient(item.fdc_id, item.name)}</span>
+                        <span className="flex-1">
+                          {el.ingredient(item.fdc_id, item.name)}
+                          {item.food_id != null && item.note && <span className="tiny muted ml-2">{item.note}</span>}
+                        </span>
                         <span className={`shop-qty ${isChecked ? "checked" : ""}`}>{item.display_quantity} {el.unit(item.display_unit)}</span>
-                        {item.display_unit !== "g" && (
+                        {item.display_unit !== "g" && item.quantity_g > 0 && (
                           <span className="tiny muted">{t("mealplan.shopping.approxGrams", { grams: Math.round(item.quantity_g) })}</span>
                         )}
                       </label>

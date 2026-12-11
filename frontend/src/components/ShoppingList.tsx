@@ -8,6 +8,7 @@ import {
   updateStoreLayout,
   type Recipe,
   type ShoppingList as ShoppingListType,
+  type ShoppingListItem,
 } from "../api";
 import ShoppingTemplate from "./ShoppingTemplate";
 import { Button, Card, Empty, ErrorBanner, Field, Input, Pill } from "./ui";
@@ -37,6 +38,12 @@ function loadPersistedShopping(): PersistedShopping | null {
   } catch {
     return null;
   }
+}
+
+// On-device ticks, skips and quantity edits are keyed by a number: the USDA food
+// for legacy lines, the negated product id for product lines (never collide).
+function lineId(item: ShoppingListItem): number {
+  return item.fdc_id ?? -(item.food_id ?? 0);
 }
 
 export default function ShoppingList() {
@@ -155,12 +162,12 @@ export default function ShoppingList() {
   }
 
   const visibleCategories = list?.categories
-    .map((c) => ({ ...c, items: c.items.filter((it) => !hidden.has(it.fdc_id)) }))
+    .map((c) => ({ ...c, items: c.items.filter((it) => !hidden.has(lineId(it))) }))
     .filter((c) => c.items.length > 0) ?? [];
   const totalItems = visibleCategories.reduce((sum, c) => sum + c.items.length, 0);
   const checkedCount = checked.size;
   const hiddenItems = list
-    ? list.categories.flatMap((c) => c.items).filter((it) => hidden.has(it.fdc_id))
+    ? list.categories.flatMap((c) => c.items).filter((it) => hidden.has(lineId(it)))
     : [];
 
   if (view === "template") {
@@ -322,17 +329,17 @@ export default function ShoppingList() {
                     <span className="shop-cat-count">{cat.items.length}</span>
                   </div>
                   {cat.items.map((item) => {
-                    const isChecked = checked.has(item.fdc_id);
+                    const isChecked = checked.has(lineId(item));
                     const fromTemplate = item.source === "template" || item.source === "both";
                     return (
                       <label
-                        key={item.fdc_id}
+                        key={lineId(item)}
                         className={`shop-row ${isChecked ? "checked" : ""} ${fromTemplate ? "from-template" : ""}`}
                       >
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          onChange={() => toggleChecked(item.fdc_id)}
+                          onChange={() => toggleChecked(lineId(item))}
                         />
                         <span className="flex-1">
                           {el.ingredient(item.fdc_id, item.name)}
@@ -348,7 +355,7 @@ export default function ShoppingList() {
                             <span className="tiny muted ml-2">— {item.note}</span>
                           )}
                         </span>
-                        {editingQty === item.fdc_id ? (
+                        {editingQty === lineId(item) ? (
                           <Field onClick={(e) => e.preventDefault()}>
                             <Input
                               type="number"
@@ -361,7 +368,7 @@ export default function ShoppingList() {
                               onBlur={() => {
                                 const v = Number(editDraft);
                                 if (v > 0) {
-                                  setQtyOverride((prev) => ({ ...prev, [item.fdc_id]: v }));
+                                  setQtyOverride((prev) => ({ ...prev, [lineId(item)]: v }));
                                 }
                                 setEditingQty(null);
                               }}
@@ -377,24 +384,24 @@ export default function ShoppingList() {
                             className={`shop-qty clickable ${isChecked ? "checked" : ""}`}
                             onClick={(e) => {
                               e.preventDefault();
-                              const current = qtyOverride[item.fdc_id] ?? item.display_quantity;
+                              const current = qtyOverride[lineId(item)] ?? item.display_quantity;
                               setEditDraft(String(current));
-                              setEditingQty(item.fdc_id);
+                              setEditingQty(lineId(item));
                             }}
                             title={t("shopping.clickToAlterQty")}
                           >
-                            {qtyOverride[item.fdc_id] ?? item.display_quantity} {el.unit(item.display_unit)}
-                            {qtyOverride[item.fdc_id] !== undefined && (
+                            {qtyOverride[lineId(item)] ?? item.display_quantity} {el.unit(item.display_unit)}
+                            {qtyOverride[lineId(item)] !== undefined && (
                               <span className="tiny muted ml-1">{t("shopping.editedTag")}</span>
                             )}
                           </span>
                         )}
-                        {item.display_unit !== "g" && qtyOverride[item.fdc_id] === undefined && (
+                        {item.display_unit !== "g" && qtyOverride[lineId(item)] === undefined && (
                           <span className="tiny muted">{t("shopping.approxGrams", { grams: Math.round(item.quantity_g) })}</span>
                         )}
                         <Button
                           type="button"
-                          onClick={(e) => { e.preventDefault(); hideForWeek(item.fdc_id); }}
+                          onClick={(e) => { e.preventDefault(); hideForWeek(lineId(item)); }}
                           variant="ghost"
                           size="xs"
                           title={t("shopping.skipThisWeekTitle")}
@@ -414,11 +421,11 @@ export default function ShoppingList() {
                   </div>
                   <div className="col-2">
                     {hiddenItems.map((it) => (
-                      <div key={it.fdc_id} className="row gap-2">
+                      <div key={lineId(it)} className="row gap-2">
                         <span className="flex-1 tiny muted line-through">
                           {el.ingredient(it.fdc_id, it.name)} — {it.display_quantity} {el.unit(it.display_unit)}
                         </span>
-                        <Button onClick={() => restoreItem(it.fdc_id)} variant="ghost" size="xs">
+                        <Button onClick={() => restoreItem(lineId(it))} variant="ghost" size="xs">
                           {t("shopping.restore")}
                         </Button>
                       </div>

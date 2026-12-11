@@ -285,10 +285,14 @@ function IngredientSheet({ recipe, onClose }: IngredientSheetProps): ReactNode {
         {ingredients.map((ing, i) => (
           <li key={i}>
             <span className="cook-ing-name">
-              {el.ingredient(ing.fdc_id, ing.ingredient_name ?? t("cook.fdcIdFallback", { id: ing.fdc_id }))}
+              {ing.food_id != null
+                ? ing.label ?? ing.ingredient_name
+                : el.ingredient(ing.fdc_id, ing.ingredient_name ?? t("cook.fdcIdFallback", { id: ing.fdc_id }))}
             </span>
             <strong className="cook-ing-qty">
-              {t("cook.grams", { amount: Math.max(1, Math.round(ing.quantity_g)) })}
+              {ing.food_id != null
+                ? `${ing.amount ?? ""} ${el.unit(ing.unit)}`
+                : t("cook.grams", { amount: Math.max(1, Math.round(ing.quantity_g ?? 0)) })}
             </strong>
           </li>
         ))}

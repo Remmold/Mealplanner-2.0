@@ -144,10 +144,17 @@ export async function ensureIngredientImages(fdcIds: number[]): Promise<void> {
 
 // --- Recipe CRUD ---
 
+// A legacy line (fdc_id + quantity_g) or a product line (food_id, amount, unit,
+// label; quantity_g is its grams, null when the unit can't be resolved).
+// ingredient_name is the product's or the USDA food's name.
 export interface RecipeIngredient {
-  fdc_id: number;
-  quantity_g: number;
+  fdc_id: number | null;
+  quantity_g: number | null;
   ingredient_name: string | null;
+  food_id: number | null;
+  amount: number | null;
+  unit: string | null;
+  label: string | null;
 }
 
 export interface Recipe {
@@ -412,7 +419,7 @@ export async function fetchExploreStats(): Promise<ExploreStats> {
 export interface ShoppingListItem {
   key: string; // "fdc:<id>" for legacy and always-buy lines, "food:<id>" for product lines
   food_id: number | null;
-  fdc_id: number;
+  fdc_id: number | null;
   name: string;
   category: string;
   quantity_g: number;

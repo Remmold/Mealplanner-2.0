@@ -26,6 +26,7 @@ import {
   type GeneratedRecipe,
   type Ingredient,
   type Recipe,
+  type RecipeIngredient,
   type RecipeNutrition,
   type UsdaSearchResult,
 } from "../api";
@@ -37,6 +38,17 @@ import {
 interface RecipeItem {
   ingredient: Ingredient;
   quantity_g: number;
+}
+
+// A recipe's product lines, read-only: the recipe's own wording and amount.
+function ProductLineRows({ lines }: { lines: RecipeIngredient[] }) {
+  const el = useEnumLabels();
+  return lines.map((line, i) => (
+    <div key={`product-${i}`} className="row gap-2 items-center inset">
+      <span className="flex-1 fw-500">{line.label ?? line.ingredient_name}</span>
+      <span className="small muted">{line.amount} {el.unit(line.unit)}</span>
+    </div>
+  ));
 }
 
 // Resolve a recipe ingredient to a full Ingredient. Curated-catalogue match wins;
@@ -93,6 +105,8 @@ export default function RecipeBuilder({ initialRecipeId, onInitialConsumed }: Re
   const [pendingDishPhoto, setPendingDishPhoto] = useState<File | null>(null);
   const [regenerating, setRegenerating] = useState(false);
   const [items, setItems] = useState<RecipeItem[]>([]);
+  // Product lines (made in chat) are shown read-only; saving keeps them as they are.
+  const [productLines, setProductLines] = useState<RecipeIngredient[]>([]);
   const [nutrition, setNutrition] = useState<RecipeNutrition | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -149,11 +163,15 @@ export default function RecipeBuilder({ initialRecipeId, onInitialConsumed }: Re
     id: activeRecipeId ?? "",
     household_id: "",
     name: recipeName,
-    ingredients: items.map((it) => ({
-      fdc_id: it.ingredient.fdc_id,
-      quantity_g: it.quantity_g,
-      ingredient_name: it.ingredient.name,
-    })),
+    ingredients: [
+      ...items.map((it) => ({
+        fdc_id: it.ingredient.fdc_id,
+        quantity_g: it.quantity_g,
+        ingredient_name: it.ingredient.name,
+        food_id: null, amount: null, unit: null, label: null,
+      })),
+      ...productLines,
+    ],
     instructions,
     servings,
     meal_type: mealType || null,
@@ -231,11 +249,13 @@ export default function RecipeBuilder({ initialRecipeId, onInitialConsumed }: Re
   const openRecipe = useCallback((recipe: Recipe) => {
     setActiveRecipeId(recipe.id);
     setRecipeName(recipe.name);
-    const loaded: RecipeItem[] = recipe.ingredients.map((ri) => ({
-      ingredient: resolveIngredient(allIngredients, ri.fdc_id, ri.ingredient_name),
-      quantity_g: ri.quantity_g,
-    }));
+    const loaded: RecipeItem[] = recipe.ingredients.flatMap((ri) =>
+      ri.food_id == null && ri.fdc_id != null
+        ? [{ ingredient: resolveIngredient(allIngredients, ri.fdc_id, ri.ingredient_name), quantity_g: ri.quantity_g ?? 0 }]
+        : [],
+    );
     setItems(loaded);
+    setProductLines(recipe.ingredients.filter((ri) => ri.food_id != null));
     setInstructions(recipe.instructions ?? []);
     setServings(recipe.servings ?? 4);
     setViewServings(recipe.servings ?? 4);
@@ -244,7 +264,7 @@ export default function RecipeBuilder({ initialRecipeId, onInitialConsumed }: Re
     setImageBust(Date.now());
     setDirty(false);
     // Lazily generate any missing ingredient icons for this recipe.
-    void ensureIngredientImages(recipe.ingredients.map((ri) => ri.fdc_id));
+    void ensureIngredientImages(loaded.map((it) => it.ingredient.fdc_id));
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
     setMode("view");
   }, [allIngredients]);
@@ -253,6 +273,7 @@ export default function RecipeBuilder({ initialRecipeId, onInitialConsumed }: Re
     setActiveRecipeId(null);
     setRecipeName(t("recipe.untitledRecipe"));
     setItems([]);
+    setProductLines([]);
     setInstructions([]);
     setServings(4);
     setMealType("");
@@ -268,6 +289,7 @@ export default function RecipeBuilder({ initialRecipeId, onInitialConsumed }: Re
     setActiveRecipeId(null);
     setRecipeName(t("recipe.untitledRecipe"));
     setItems([]);
+    setProductLines([]);
     setInstructions([]);
     setServings(4);
     setImagePath(null);
@@ -679,6 +701,7 @@ export default function RecipeBuilder({ initialRecipeId, onInitialConsumed }: Re
                   </span>
                 </div>
               ))}
+              <ProductLineRows lines={productLines} />
             </div>
           </div>
           <div className="flex-1 min-w-320">
@@ -945,6 +968,7 @@ export default function RecipeBuilder({ initialRecipeId, onInitialConsumed }: Re
                   </IconButton>
                 </div>
               ))}
+              <ProductLineRows lines={productLines} />
             </div>
 
             {nutrition && (

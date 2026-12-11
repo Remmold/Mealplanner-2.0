@@ -12,6 +12,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from api import recipe_lines as rl
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, user_tx
 from api.models import (
@@ -123,6 +124,7 @@ async def generate_shopping_list(
     sources: dict[int, set[str]] = defaultdict(set)
     notes: dict[int, str] = {}
     missing: list[str] = []
+    planned: list[rl.PlannedRecipe] = []
 
     async with user_tx(user) as conn:
         # Recipes + their ingredients, scaled by requested portions.
@@ -139,13 +141,17 @@ async def generate_shopping_list(
             scale = sel.portions / servings
 
             ing_rows = await conn.fetch(
-                "SELECT fdc_id, quantity_g FROM hearth.recipe_ingredients "
+                f"SELECT {rl.LINE_COLS} FROM hearth.recipe_ingredients "
                 "WHERE recipe_id = $1::uuid",
                 sel.recipe_id,
             )
-            for ing in ing_rows:
-                canonical = resolve_fdc_id(ing["fdc_id"])
-                totals_g[canonical] += float(ing["quantity_g"]) * scale
+            lines = [rl.line_from_row(r) for r in ing_rows]
+            planned.append(rl.PlannedRecipe(lines=lines, servings=servings, portions=sel.portions))
+            for ing in lines:
+                if ing.is_product or ing.fdc_id is None or ing.quantity_g is None:
+                    continue
+                canonical = resolve_fdc_id(ing.fdc_id)
+                totals_g[canonical] += ing.quantity_g * scale
                 sources[canonical].add("recipe")
 
         # Household "always buy" template, if requested.
@@ -170,7 +176,12 @@ async def generate_shopping_list(
         )
         layout = {r["category"]: r["sort_index"] for r in layout_rows}
 
-        if not totals_g:
+        products = await rl.load_products(
+            conn, [ln.food_id for r in planned for ln in r.lines if ln.is_product]
+        )
+        product_items = rl.product_shopping_lines(planned, products)
+
+        if not totals_g and not product_items:
             return ShoppingListOut(categories=[], missing_recipes=missing)
 
         # Resolve names + categories.
@@ -187,7 +198,7 @@ async def generate_shopping_list(
             meta.update(await _usda_meta_for(conn, missing_ids))
 
     grouped: dict[str, list[ShoppingListItem]] = defaultdict(list)
-    for item in legacy_items(totals_g, sources, notes, meta, units):
+    for item in [*legacy_items(totals_g, sources, notes, meta, units), *product_items]:
         grouped[item.category].append(item)
 
     DEFAULT_SORT = 9999

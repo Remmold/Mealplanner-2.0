@@ -15,7 +15,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
-from api import meals
+from api import meals, recipe_lines
 from api import shopping as sh
 from api.agent_core.context import Proposal, ToolContext
 from api.auth import CurrentUser
@@ -71,8 +71,10 @@ def format_shopping_list(
         lines.append(f"\n{cat.category}:")
         for it in cat.items:
             mark = "[x]" if it.key in ticked else "[ ]"
-            qty = f"{it.display_quantity:g} {it.display_unit}"
+            qty = recipe_lines.shown_amount(it)
             extra = " (always-buy)" if it.source == "template" else ""
+            if it.food_id is not None and it.note:
+                extra += f" ({it.note})"
             lines.append(f"  {mark} {it.name} — {qty}{extra}")
     if out.extras:
         lines.append("\nExtras:")

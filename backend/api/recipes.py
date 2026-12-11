@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 import asyncpg
 
+from api import recipe_lines as rl
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, user_tx
 from api.recipe_translate import ensure_recipe_translation, localized
@@ -68,6 +69,27 @@ async def _load_ingredient_names(
     return result
 
 
+async def _ingredient_outs(
+    conn: asyncpg.Connection, rows_by_recipe: dict[str, list]
+) -> dict[str, list[RecipeIngredientOut]]:
+    """Every recipe's lines, product and legacy alike, through the recipe-line
+    core; names and products are fetched once for all recipes."""
+    lines = {rid: [rl.line_from_row(r) for r in rows] for rid, rows in rows_by_recipe.items()}
+    flat = [ln for ls in lines.values() for ln in ls]
+    names = await _load_ingredient_names(conn, [ln.fdc_id for ln in flat if ln.fdc_id is not None])
+    products = await rl.load_products(conn, [ln.food_id for ln in flat if ln.is_product])
+    return {
+        rid: [
+            RecipeIngredientOut(
+                fdc_id=v.fdc_id, quantity_g=v.grams, ingredient_name=v.name,
+                food_id=v.food_id, amount=v.amount, unit=v.unit, label=v.label,
+            )
+            for v in rl.view_lines(ls, products, names)
+        ]
+        for rid, ls in lines.items()
+    }
+
+
 async def _build_recipe_out(
     conn: asyncpg.Connection, recipe_id: str, locale: str = "en"
 ) -> RecipeOut:
@@ -81,13 +103,11 @@ async def _build_recipe_out(
         raise HTTPException(404, "Recipe not found")
 
     ing_rows = await conn.fetch(
-        "SELECT fdc_id, quantity_g FROM hearth.recipe_ingredients "
+        f"SELECT {rl.LINE_COLS} FROM hearth.recipe_ingredients "
         "WHERE recipe_id = $1::uuid ORDER BY id",
         recipe_id,
     )
-
-    fdc_ids = [r["fdc_id"] for r in ing_rows]
-    names = await _load_ingredient_names(conn, fdc_ids)
+    ingredients = (await _ingredient_outs(conn, {recipe_id: list(ing_rows)}))[recipe_id]
 
     # instructions is jsonb; the codec returns a Python list directly.
     base_instructions = row["instructions"] if isinstance(row["instructions"], list) else []
@@ -97,14 +117,7 @@ async def _build_recipe_out(
         id=str(row["id"]),
         household_id=str(row["household_id"]),
         name=name,
-        ingredients=[
-            RecipeIngredientOut(
-                fdc_id=r["fdc_id"],
-                quantity_g=float(r["quantity_g"]),
-                ingredient_name=names.get(r["fdc_id"]),
-            )
-            for r in ing_rows
-        ],
+        ingredients=ingredients,
         instructions=instructions,
         servings=row["servings"],
         meal_type=row["meal_type"],
@@ -153,39 +166,26 @@ async def list_recipes(
         recipe_ids = [r["id"] for r in recipe_rows]
 
         ing_rows = await conn.fetch(
-            "SELECT recipe_id::text AS recipe_id, fdc_id, quantity_g, id "
+            f"SELECT recipe_id::text AS recipe_id, {rl.LINE_COLS}, id "
             "FROM hearth.recipe_ingredients "
             "WHERE recipe_id = ANY($1::uuid[]) ORDER BY recipe_id, id",
             recipe_ids,
         )
 
-        # Group ingredients per recipe and collect the global fdc_id set so
-        # we can resolve names in one shot.
         ings_by_recipe: dict[str, list] = {}
-        all_fdc_ids: set[int] = set()
         for ir in ing_rows:
             ings_by_recipe.setdefault(ir["recipe_id"], []).append(ir)
-            all_fdc_ids.add(int(ir["fdc_id"]))
-
-        names = await _load_ingredient_names(conn, list(all_fdc_ids))
+        ingredients = await _ingredient_outs(conn, ings_by_recipe)
 
     out: list[RecipeOut] = []
     for r in recipe_rows:
         base_instr = r["instructions"] if isinstance(r["instructions"], list) else []
         name, instructions = localized(r["name"], base_instr, r["translations"], locale)
-        ings = ings_by_recipe.get(r["id"], [])
         out.append(RecipeOut(
             id=r["id"],
             household_id=str(r["household_id"]),
             name=name,
-            ingredients=[
-                RecipeIngredientOut(
-                    fdc_id=ing["fdc_id"],
-                    quantity_g=float(ing["quantity_g"]),
-                    ingredient_name=names.get(ing["fdc_id"]),
-                )
-                for ing in ings
-            ],
+            ingredients=ingredients.get(r["id"], []),
             instructions=instructions,
             servings=r["servings"],
             meal_type=r["meal_type"],
@@ -348,8 +348,10 @@ async def update_recipe(
             )
 
         if body.ingredients is not None:
+            # The recipe editor only edits legacy lines; product lines stay.
             await conn.execute(
-                "DELETE FROM hearth.recipe_ingredients WHERE recipe_id = $1::uuid",
+                "DELETE FROM hearth.recipe_ingredients "
+                "WHERE recipe_id = $1::uuid AND food_id IS NULL",
                 recipe_id,
             )
             for ing in body.ingredients:
