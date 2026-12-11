@@ -7,15 +7,18 @@
 - 01 resolved: throwaway local test database (backend/scripts/testdb.py up/down/seed/check, port 55434) — bcbbdbc
 - 02 resolved: shopping list lines carry a key and ticks are stored by line key (migration 20261212120000, smoke_shopping) — 74dcdcf
 - 03 built: product lines on the shopping list (recipe_lines core, migration 20261213120000, recipe API/agent/export/frontend readers, smoke) — screens need a look — 2a6d220
+- 04 resolved: create a recipe in chat from products (propose_create_recipe in both adapters, recipe.create_from_products executor in one transaction, Seam 2 checks in recipe_lines, generate-recipe chat action removed, smoke_create_recipe) — c657155
 
 ## Conductor notes (pass to the next ticket prompts)
 
-- For 03: product lines only need `key=f"food:{id}"` and `food_id`; ticking already accepts `food:` keys. Legacy item building is the plain function `legacy_items(...)`, with `legacy_line_key()` and `checked_keys(conn, range_key)` beside it in `backend/api/shopping.py`. Extend `backend/scripts/smoke_shopping.py` for Seam 3 rather than starting a new script (it adds a temporary USDA row on an empty DB and cleans up).
-- Review base for ticket 03: 1f1d821 (then each ticket's last commit).
+- Review base for ticket 05: 940deb5 (then each ticket's last commit).
+- Agents append their progress line at the end of the file; move it up into the list above.
 
 ## For the ship gate
 
 - Migration 20261212120000 keeps `fdc_id` (nullable) + a unique index on (household_id, range_key, fdc_id) + an insert trigger so the OLD backend keeps ticking between applying the migration on live and the new backend starting. Known gaps: a rollback to the old backend after `food:` ticks exist breaks old GET /checks (null fdc_id); a browser tab open across the deploy can't tick until reload. A later migration can drop the shim column/index/trigger.
 - Apply every new migration on live before the new backend starts; deploy = push to main and needs Andreas's go.
 - Then run `smoke_shopping.py` once inside the live backend, and recreate his 3 dishes (design doc step 6).
-- 04 resolved: create a recipe in chat from products (propose_create_recipe in both adapters, recipe.create_from_products executor in one transaction, Seam 2 checks in recipe_lines, generate-recipe chat action removed, smoke_create_recipe) — c657155
+- Whole-branch review must look at: ticket 04's `_create_product` switching to `service_role` inside the user's transaction and back to `authenticated` (claims kept?); an old pending `recipe.create` card on live returns "Unknown action kind" and is marked accepted.
+- Lane 2 (from 03): a product-line recipe on the calendar → Plan tab shopping panel (name, packs, "(N g)", tick one), hidden recipe editor (view/edit/save keeps product lines), cook mode, hidden Shopping tab. From 04: a create-recipe card in the in-app chat shows its lines on separate lines.
+- Choices 03 made where the spec was silent: an unresolvable line shows as a note on its product's shopping line (`+ 2 påse; <label>`), or alone with 0 g; the hidden editor's save deletes only legacy lines.
