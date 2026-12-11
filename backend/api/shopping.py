@@ -56,6 +56,56 @@ async def _usda_meta_for(
     }
 
 
+def legacy_line_key(fdc_id: int) -> str:
+    return f"fdc:{fdc_id}"
+
+
+def legacy_items(
+    totals_g: dict[int, float],
+    sources: dict[int, set[str]],
+    notes: dict[int, str],
+    meta: dict[int, dict],
+    units: dict[int, dict],
+) -> list[ShoppingListItem]:
+    """Lines for legacy recipe ingredients and always-buy items, per canonical
+    USDA food, unit-converted. Foods without a name in `meta` are left out."""
+    items: list[ShoppingListItem] = []
+    for fdc_id, grams in totals_g.items():
+        info = meta.get(fdc_id)
+        if not info:
+            continue
+
+        unit = units.get(fdc_id)
+        if unit:
+            raw = grams / unit["grams_per_unit"]
+            display_qty = _round_up(raw, unit["round_step"])
+            display_unit = unit["display_unit"]
+        else:
+            display_qty = _round_up(grams, 10)
+            display_unit = "g"
+
+        item_sources = sources.get(fdc_id, {"recipe"})
+        if item_sources == {"template"}:
+            source_label = "template"
+        elif item_sources == {"recipe"}:
+            source_label = "recipe"
+        else:
+            source_label = "both"
+
+        items.append(ShoppingListItem(
+            key=legacy_line_key(fdc_id),
+            fdc_id=fdc_id,
+            name=info["name"],
+            category=info["category"] or "Other",
+            quantity_g=round(grams, 1),
+            display_quantity=display_qty,
+            display_unit=display_unit,
+            source=source_label,
+            note=notes.get(fdc_id),
+        ))
+    return items
+
+
 @router.post("/generate", response_model=ShoppingListOut)
 async def generate_shopping_list(
     selections: list[ShoppingRecipeSelection],
@@ -66,7 +116,6 @@ async def generate_shopping_list(
     from api.ingredients import load_all_curated_meta, resolve_fdc_id
     from api import catalog_cache
 
-    aliases = catalog_cache.get_aliases()
     curated = load_all_curated_meta()
     units = catalog_cache.get_units()
 
@@ -137,43 +186,9 @@ async def generate_shopping_list(
         if missing_ids:
             meta.update(await _usda_meta_for(conn, missing_ids))
 
-    # Build items with unit conversion — the full list, grouped by category.
     grouped: dict[str, list[ShoppingListItem]] = defaultdict(list)
-    for fdc_id, grams in totals_g.items():
-        info = meta.get(fdc_id)
-        if not info:
-            continue
-        name = info["name"]
-        category = info["category"] or "Other"
-
-        unit = units.get(fdc_id)
-        if unit:
-            raw = grams / unit["grams_per_unit"]
-            display_qty = _round_up(raw, unit["round_step"])
-            display_unit = unit["display_unit"]
-        else:
-            display_qty = _round_up(grams, 10)
-            display_unit = "g"
-
-        item_sources = sources.get(fdc_id, {"recipe"})
-        if item_sources == {"template"}:
-            source_label = "template"
-        elif item_sources == {"recipe"}:
-            source_label = "recipe"
-        else:
-            source_label = "both"
-
-        item = ShoppingListItem(
-            fdc_id=fdc_id,
-            name=name,
-            category=category,
-            quantity_g=round(grams, 1),
-            display_quantity=display_qty,
-            display_unit=display_unit,
-            source=source_label,
-            note=notes.get(fdc_id),
-        )
-        grouped[category].append(item)
+    for item in legacy_items(totals_g, sources, notes, meta, units):
+        grouped[item.category].append(item)
 
     DEFAULT_SORT = 9999
     categories = []
@@ -279,23 +294,30 @@ async def _template_item_out(
     )
 
 
+LINE_KEY_PATTERN = r"^(fdc|food):[0-9]+$"
+
+
 class ShoppingCheckIn(BaseModel):
     range_key: str = Field(min_length=1, max_length=40)
-    fdc_id: int
+    key: str = Field(pattern=LINE_KEY_PATTERN, max_length=40)
     checked: bool
 
 
-@router.get("/checks", response_model=list[int])
+async def checked_keys(conn: asyncpg.Connection, range_key: str) -> set[str]:
+    rows = await conn.fetch(
+        "SELECT line_key FROM hearth.shopping_checks WHERE range_key = $1", range_key
+    )
+    return {r["line_key"] for r in rows}
+
+
+@router.get("/checks", response_model=list[str])
 async def list_checks(
     range_key: str = Query(..., min_length=1, max_length=40),
     user: CurrentUser = Depends(get_current_user),
 ):
-    """fdc_ids ticked off on the list for this date range, by anyone in the household."""
+    """Line keys ticked off on the list for this date range, by anyone in the household."""
     async with user_tx(user) as conn:
-        rows = await conn.fetch(
-            "SELECT fdc_id FROM hearth.shopping_checks WHERE range_key = $1", range_key
-        )
-    return [r["fdc_id"] for r in rows]
+        return sorted(await checked_keys(conn, range_key))
 
 
 @router.put("/checks", status_code=204)
@@ -308,17 +330,17 @@ async def set_check(
         if body.checked:
             await conn.execute(
                 """
-                INSERT INTO hearth.shopping_checks (household_id, range_key, fdc_id, checked_by)
+                INSERT INTO hearth.shopping_checks (household_id, range_key, line_key, checked_by)
                 VALUES ($1::uuid, $2, $3, $4::uuid)
-                ON CONFLICT (household_id, range_key, fdc_id)
+                ON CONFLICT (household_id, range_key, line_key)
                 DO UPDATE SET checked_by = EXCLUDED.checked_by, checked_at = now()
                 """,
-                household_id, body.range_key, body.fdc_id, user.user_id,
+                household_id, body.range_key, body.key, user.user_id,
             )
         else:
             await conn.execute(
-                "DELETE FROM hearth.shopping_checks WHERE range_key = $1 AND fdc_id = $2",
-                body.range_key, body.fdc_id,
+                "DELETE FROM hearth.shopping_checks WHERE range_key = $1 AND line_key = $2",
+                body.range_key, body.key,
             )
 
 

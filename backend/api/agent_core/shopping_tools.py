@@ -20,7 +20,7 @@ from api import shopping as sh
 from api.agent_core.context import Proposal, ToolContext
 from api.auth import CurrentUser
 from api.db import user_tx
-from api.models import ShoppingExtraIn
+from api.models import ShoppingExtraIn, ShoppingListOut
 
 
 def _msg(ctx: ToolContext, en: str, sv: str) -> str:
@@ -59,18 +59,18 @@ async def get_shopping_list(ctx: ToolContext, start_date: str, end_date: str) ->
         start, end, True, user=ctx.user, household_id=ctx.household_id,
     )
     async with user_tx(ctx.user) as conn:
-        ticked = {
-            r["fdc_id"] for r in await conn.fetch(
-                "SELECT fdc_id FROM hearth.shopping_checks WHERE range_key = $1",
-                f"{start.isoformat()}_{end.isoformat()}",
-            )
-        }
+        ticked = await sh.checked_keys(conn, f"{start.isoformat()}_{end.isoformat()}")
+    return format_shopping_list(out, ticked, start_date, end_date)
 
+
+def format_shopping_list(
+    out: ShoppingListOut, ticked: set[str], start_date: str, end_date: str,
+) -> str:
     lines = [f"Shopping list {start_date} → {end_date}:"]
     for cat in out.categories:
         lines.append(f"\n{cat.category}:")
         for it in cat.items:
-            mark = "[x]" if it.fdc_id in ticked else "[ ]"
+            mark = "[x]" if it.key in ticked else "[ ]"
             qty = f"{it.display_quantity:g} {it.display_unit}"
             extra = " (always-buy)" if it.source == "template" else ""
             lines.append(f"  {mark} {it.name} — {qty}{extra}")

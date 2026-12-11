@@ -186,6 +186,8 @@ class ShoppingRecipeSelection(BaseModel):
 
 
 class ShoppingListItem(BaseModel):
+    key: str  # "fdc:<id>" for legacy and always-buy lines, "food:<id>" for product lines
+    food_id: int | None = None
     fdc_id: int
     name: str
     category: str

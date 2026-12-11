@@ -126,9 +126,9 @@ export default function MealPlan({
   const [pickerQuery, setPickerQuery] = useState("");
 
   const [shopping, setShopping] = useState<ShoppingList | null>(null);
-  // fdc_ids ticked off on the current list. Stored on the server per household and
+  // Line keys ticked off on the current list. Stored on the server per household and
   // date range, so both of you see each other's ticks while shopping.
-  const [shopChecked, setShopChecked] = useState<Set<number>>(new Set());
+  const [shopChecked, setShopChecked] = useState<Set<string>>(new Set());
   const [shopKey, setShopKey] = useState("");
   const [extraName, setExtraName] = useState("");
   const [extraQty, setExtraQty] = useState("");
@@ -364,17 +364,17 @@ export default function MealPlan({
     }
   }
 
-  function toggleShopChecked(fdcId: number) {
-    const nowChecked = !shopChecked.has(fdcId);
+  function toggleShopChecked(lineKey: string) {
+    const nowChecked = !shopChecked.has(lineKey);
     setShopChecked((prev) => {
       const next = new Set(prev);
-      if (nowChecked) next.add(fdcId);
-      else next.delete(fdcId);
+      if (nowChecked) next.add(lineKey);
+      else next.delete(lineKey);
       return next;
     });
-    setShoppingCheck(shopKey, fdcId, nowChecked).catch((e) => {
+    setShoppingCheck(shopKey, lineKey, nowChecked).catch((e) => {
       setError(e instanceof Error ? e.message : String(e));
-      fetchShoppingChecks(shopKey).then((ids) => setShopChecked(new Set(ids))).catch(() => {});
+      fetchShoppingChecks(shopKey).then((keys) => setShopChecked(new Set(keys))).catch(() => {});
     });
   }
 
@@ -423,7 +423,7 @@ export default function MealPlan({
     if (!shopOpen || !shopReady || !shopKey) return;
     const [start, end] = shopKey.split("_");
     const id = window.setInterval(() => {
-      fetchShoppingChecks(shopKey).then((ids) => setShopChecked(new Set(ids))).catch(() => {});
+      fetchShoppingChecks(shopKey).then((keys) => setShopChecked(new Set(keys))).catch(() => {});
       fetchShoppingExtras(start, end).then((xs) => setExtras(() => xs)).catch(() => {});
     }, 8000);
     return () => window.clearInterval(id);
@@ -1270,13 +1270,13 @@ export default function MealPlan({
                     <span className="shop-cat-count">{cat.items.length}</span>
                   </div>
                   {cat.items.map((item) => {
-                    const isChecked = shopChecked.has(item.fdc_id);
+                    const isChecked = shopChecked.has(item.key);
                     return (
-                      <label key={item.fdc_id} className={`shop-row ${isChecked ? "checked" : ""}`}>
+                      <label key={item.key} className={`shop-row ${isChecked ? "checked" : ""}`}>
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          onChange={() => toggleShopChecked(item.fdc_id)}
+                          onChange={() => toggleShopChecked(item.key)}
                         />
                         <span className="flex-1">{el.ingredient(item.fdc_id, item.name)}</span>
                         <span className={`shop-qty ${isChecked ? "checked" : ""}`}>{item.display_quantity} {el.unit(item.display_unit)}</span>

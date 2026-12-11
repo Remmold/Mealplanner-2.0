@@ -410,6 +410,8 @@ export async function fetchExploreStats(): Promise<ExploreStats> {
 // --- Shopping list ---
 
 export interface ShoppingListItem {
+  key: string; // "fdc:<id>" for legacy and always-buy lines, "food:<id>" for product lines
+  food_id: number | null;
   fdc_id: number;
   name: string;
   category: string;
@@ -667,18 +669,18 @@ export async function setDayEaters(plan_date: string, eaters: number): Promise<D
   return res.json();
 }
 
-export async function fetchShoppingChecks(rangeKey: string): Promise<number[]> {
+export async function fetchShoppingChecks(rangeKey: string): Promise<string[]> {
   const qs = new URLSearchParams({ range_key: rangeKey }).toString();
   const res = await authFetch(`/shopping-lists/checks?${qs}`);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   return res.json();
 }
 
-export async function setShoppingCheck(rangeKey: string, fdcId: number, checked: boolean): Promise<void> {
+export async function setShoppingCheck(rangeKey: string, lineKey: string, checked: boolean): Promise<void> {
   const res = await authFetch(`/shopping-lists/checks`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ range_key: rangeKey, fdc_id: fdcId, checked }),
+    body: JSON.stringify({ range_key: rangeKey, key: lineKey, checked }),
   });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
 }
