@@ -26,3 +26,4 @@
 - Choices 03 made where the spec was silent: an unresolvable line shows as a note on its product's shopping line (`+ 2 påse; <label>`), or alone with 0 g; the hidden editor's save deletes only legacy lines.
 - Rollback hazard: once product lines exist, the old backend's recipe readers call float() on NULL grams, so /recipes and get_recipe 500 for that household — rolling back the backend means deleting product lines first.
 - New migrations to apply on live with the rest: 20261214120000 (tick key at most 10 digits) and 20261214120100 (pending card status `executing`, claimed on accept).
+- Ship-gate review fixes (items 1-7): 50d4e43
