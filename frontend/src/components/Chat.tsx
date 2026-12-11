@@ -34,7 +34,7 @@ interface PendingCard extends ProposedAction {
   status: PendingStatus;
   result?: string | null;
   created?: Record<string, string> | null;
-  preview?: Recipe | null;   // fetched after accept for recipe.create
+  preview?: Recipe | null;   // fetched after accept for a created recipe
 }
 
 interface DisplayMessage {
@@ -194,7 +194,7 @@ export default function Chat({ open, onClose }: { open: boolean; onClose: () => 
         navigateTo({ tab: "plan", week_start: planDate });
       }
 
-      // For recipe.create we fetch the saved recipe so the user sees proof —
+      // For a created recipe we fetch the saved recipe so the user sees proof —
       // thumbnail, ingredient count, jump button. Poll every 5s for up to
       // 60s to pick up the background-generated image.
       const recipeId = res.created?.recipe_id;

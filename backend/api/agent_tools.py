@@ -14,6 +14,7 @@ from __future__ import annotations
 from pydantic_ai import Tool
 
 from api.agent_core import tools as core
+from api.agent_core import recipe_tools as recipe
 from api.agent_core import shopping_tools as shopping
 from api.agent_core import tracking_tools as tracker
 from api.agent_core.binding import bind
@@ -76,9 +77,6 @@ def build_chat_toolset(ctx: ToolContext, proposer: PendingProposer) -> list[Tool
     async def propose_delete_recipe(recipe_id: str) -> str:
         return _emit(proposer, await core.propose_delete_recipe(ctx, recipe_id))
 
-    async def propose_generate_recipe(prompt: str, servings: int = 4) -> str:
-        return _emit(proposer, await core.propose_generate_recipe(ctx, prompt, servings))
-
     async def propose_import_pool_recipe(public_recipe_id: str) -> str:
         return _emit(proposer, await core.propose_import_pool_recipe(ctx, public_recipe_id))
 
@@ -121,7 +119,6 @@ def build_chat_toolset(ctx: ToolContext, proposer: PendingProposer) -> list[Tool
         (propose_rename_recipe, core.propose_rename_recipe),
         (propose_update_recipe_servings, core.propose_update_recipe_servings),
         (propose_delete_recipe, core.propose_delete_recipe),
-        (propose_generate_recipe, core.propose_generate_recipe),
         (propose_import_pool_recipe, core.propose_import_pool_recipe),
         (propose_add_meal_to_calendar, core.propose_add_meal_to_calendar),
         (propose_remove_meal_from_calendar, core.propose_remove_meal_from_calendar),
@@ -140,6 +137,7 @@ def build_chat_toolset(ctx: ToolContext, proposer: PendingProposer) -> list[Tool
     pairs += [(bind(fn, _ctx, lambda r: _emit(proposer, r), str), fn) for fn in tracker.WRITE_TOOLS]
     pairs += [(bind(fn, _ctx, lambda r: r, str), fn) for fn in shopping.READ_TOOLS]
     pairs += [(bind(fn, _ctx, lambda r: _emit(proposer, r), str), fn) for fn in shopping.WRITE_TOOLS]
+    pairs += [(bind(fn, _ctx, lambda r: _emit(proposer, r), str), fn) for fn in recipe.WRITE_TOOLS]
     return [
         Tool(
             wrapper,

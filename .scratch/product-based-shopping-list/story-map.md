@@ -4,12 +4,12 @@ Each spec user story, the ticket criterion that delivers it, and the test that p
 
 | Story | Ticket | Criterion | Proving test |
 | --- | --- | --- | --- |
-| 1 product per line | 04 | create recipe action with product lines | |
-| 2 agent searches like food search | 04 | tool description: search with Swedish words, prefer named product | |
-| 3 create product when none fits | 04 | new-product line shape + accept creates it | |
-| 4 card lists every line | 04 | card text "label — amount unit · product name" | |
-| 5 "(ny produkt)" on card | 04 | card marks new products | |
-| 6 all or nothing | 04 | one transaction; invalid product leaves nothing | |
+| 1 product per line | 04 | create recipe action with product lines | test_create_recipe_replaces_generate_recipe_in_both_adapters_with_an_executor; scripts/smoke_create_recipe.py (recipe has its three product lines) |
+| 2 agent searches like food search | 04 | tool description: search with Swedish words, prefer named product | test_the_tool_tells_the_agent_how_to_pick_products |
+| 3 create product when none fits | 04 | new-product line shape + accept creates it | test_an_earlier_estimate_is_not_a_product_and_must_be_written_as_a_new_one, test_nutrition_outside_the_trackers_bounds_is_rejected, test_a_new_product_without_a_pack_size_has_no_pack_unit; scripts/smoke_create_recipe.py (new product shared, source custom, created by the user) |
+| 4 card lists every line | 04 | card text "label — amount unit · product name" | test_the_card_lists_every_line_with_its_product_and_marks_new_products; scripts/smoke_create_recipe.py |
+| 5 "(ny produkt)" on card | 04 | card marks new products | test_the_card_lists_every_line_with_its_product_and_marks_new_products |
+| 6 all or nothing | 04 | one transaction; invalid product leaves nothing | scripts/smoke_create_recipe.py (one invalid new product leaves no recipe, no lines, no products) |
 | 7 own wording kept | 03 | label column; recipe API + agent view show label | test_agent_recipe_view_shows_product_lines_beside_legacy_lines; scripts/smoke_shopping.py (recipe API returns the product lines) |
 | 8 amount in product unit | 03 | amount + unit columns; grams rule | test_amounts_scale_by_portions_over_servings, test_a_unit_the_product_no_longer_has_is_kept_with_its_label_and_amount, test_a_gram_line_still_counts_when_the_product_has_lost_every_other_unit; scripts/smoke_shopping.py |
 | 9 two lines of one product kept | 03 | migration accepts; unit test sums | test_two_lines_of_one_product_in_one_recipe_are_summed; scripts/smoke_shopping.py (table takes two lines of one product) |
@@ -31,6 +31,6 @@ Each spec user story, the ticket criterion that delivers it, and the test that p
 | 25 edit lines in chat | 06 | edit recipe lines action | |
 | 26 kcal from products | 05 | per-portion rule | |
 | 27 kcal shown in view + card | 05 | agent view + card criteria | |
-| 28 new products findable | 04 | findable in food search | |
-| 29 at-home items left out by agent | 04 | tool description: leave out at-home items | |
+| 28 new products findable | 04 | findable in food search | scripts/smoke_create_recipe.py (new product found by the food search) |
+| 29 at-home items left out by agent | 04 | tool description: leave out at-home items | test_the_tool_tells_the_agent_how_to_pick_products |
 | 30 every reader handles both kinds | 03 | recipe API, export, editor, cook mode, Shopping tab | scripts/smoke_shopping.py (list, recipe API, agent view, export); frontend type check (editor, cook mode, Shopping tab; screens by hand) |

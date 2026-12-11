@@ -123,7 +123,7 @@ async def search_pool_recipes(ctx: ToolContext, query: str) -> str:
             f"%{query.lower()}%",
         )
     if not rows:
-        return f"No pool recipes match '{query}'. Consider proposing a fresh recipe generation."
+        return f"No pool recipes match '{query}'. Consider building one from products with propose_create_recipe."
     out = ["public_recipe_id | name [tags]"]
     for r in rows:
         tags = []
@@ -399,21 +399,6 @@ async def propose_delete_recipe(ctx: ToolContext, recipe_id: str) -> Proposal | 
             f'Delete the recipe "{row["name"]}".',
             f'Ta bort receptet "{row["name"]}".'),
         params={"recipe_id": recipe_id},
-    )
-
-
-async def propose_generate_recipe(ctx: ToolContext, prompt: str, servings: int = 4) -> Proposal | str:
-    """PROPOSE generating a fresh recipe from scratch.
-
-    Last resort — prefer propose_import_pool_recipe when search_pool_recipes
-    already turned up something appropriate. Generation costs an LLM credit
-    and takes ~30s; importing a pool recipe is instant and free."""
-    return Proposal(
-        kind="recipe.create",
-        summary=_msg(ctx,
-            f'Create a new recipe: "{prompt}" (for {int(servings)} servings).',
-            f'Skapa ett nytt recept: "{prompt}" (för {int(servings)} portioner).'),
-        params={"prompt": prompt, "servings": int(servings)},
     )
 
 

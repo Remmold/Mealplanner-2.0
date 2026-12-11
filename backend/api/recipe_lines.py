@@ -12,7 +12,11 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from pydantic import ValidationError
+
+from api.food_catalog import _FOOD_COLS, CustomFoodIn, food_from_row, packaged_servings
 from api.models import ShoppingListItem
+from api.servings import UNITS, Food, Per100
 
 # Shopping list display unit, in order of preference, with its list label.
 SHOPPING_UNITS: tuple[tuple[str, str], ...] = (("forp", "förp"), ("st", "st"))
@@ -191,6 +195,163 @@ def view_lines(
 
 
 # ----------------------------------------------------------------------------
+# A proposed line set (create recipe in chat): each line is
+# {label, amount, unit, product}, product being a food key from the food search
+# or a new product {name, brand?, package_g?, portion_g?, kcal_per_100g,
+# protein/carbs/fat_per_100g, is_drink?} checked with the tracker's own bounds.
+# ----------------------------------------------------------------------------
+
+PRODUCT_KEY_SOURCES = ("slv", "off", "custom")
+AMOUNT_MAX = 10000
+MEAL_TYPES = ("breakfast", "lunch", "dinner")
+SERVINGS_MAX = 50
+
+
+class LineError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class ProposedLine:
+    label: str
+    amount: float
+    unit: str
+    product_name: str
+    units: dict[str, float]
+    food_id: int | None = None  # an existing product
+    new_product: CustomFoodIn | None = None  # a product accepting will create
+
+    @property
+    def grams(self) -> float:
+        return self.amount * (1.0 if self.unit == "g" else self.units[self.unit])
+
+
+def new_product_body(raw: dict) -> CustomFoodIn:
+    """The agent's new-product shape as the tracker's create-product input, so
+    the same bounds apply. Raises pydantic's ValidationError."""
+    return CustomFoodIn(
+        name=raw.get("name") or "", brand=raw.get("brand") or None,
+        kcal=raw.get("kcal_per_100g"),
+        protein_g=raw.get("protein_per_100g") or 0, carbs_g=raw.get("carbs_per_100g") or 0,
+        fat_g=raw.get("fat_per_100g") or 0,
+        package_g=raw.get("package_g"), serving_g=raw.get("portion_g"),
+        liquid=bool(raw.get("is_drink")),
+    )
+
+
+def new_product_units(body: CustomFoodIn) -> dict[str, float]:
+    """The units the product will have once created, as the food search shows them."""
+    servings, default = packaged_servings(body.serving_g, body.package_g, body.liquid)
+    food = Food(key="custom:new", name=body.name, per100=Per100(kcal=body.kcal),
+                servings=servings, default_unit=default)
+    return {s.unit: s.grams for s in food.servings}
+
+
+def _bounds_error(e: ValidationError) -> str:
+    agent_names = {"kcal": "kcal_per_100g", "protein_g": "protein_per_100g",
+                   "carbs_g": "carbs_per_100g", "fat_g": "fat_per_100g",
+                   "serving_g": "portion_g", "liquid": "is_drink"}
+    return "; ".join(
+        f"{agent_names.get(str(x['loc'][0]), x['loc'][0]) if x['loc'] else 'product'}: {x['msg']}"
+        for x in e.errors()
+    )
+
+
+def check_line(raw: dict, products: dict[str, Product]) -> ProposedLine:
+    """One proposed line, checked against the products it may name (by food key).
+    Raises LineError saying what to change."""
+    label = str(raw.get("label") or "").strip()
+    try:
+        amount = float(raw.get("amount"))
+    except (TypeError, ValueError):
+        raise LineError("amount must be a number") from None
+    if not 0 < amount <= AMOUNT_MAX:
+        raise LineError(f"amount must be above 0 and at most {AMOUNT_MAX}")
+    unit = str(raw.get("unit") or "").strip()
+    product = raw.get("product")
+
+    if isinstance(product, dict):
+        try:
+            body = new_product_body(product)
+        except ValidationError as e:
+            raise LineError(f"new product {product.get('name')!r}: {_bounds_error(e)}") from None
+        name, units, food_id = body.name.strip(), new_product_units(body), None
+    elif isinstance(product, str):
+        key = product.strip()
+        source, _, source_id = key.partition(":")
+        if source == "est":
+            raise LineError(
+                f"{key} is an earlier estimate, not a product: write it as a new product "
+                "(name, package_g, kcal_per_100g and protein/carbs/fat per 100 g) instead"
+            )
+        if source not in PRODUCT_KEY_SOURCES or not source_id or key not in products:
+            raise LineError(f"no product with food key {key!r}; use a food_key from search_foods")
+        body = None
+        found = products[key]
+        name, units, food_id = found.name, found.units, found.id
+    else:
+        raise LineError("product must be a food key from search_foods or a new product")
+
+    if unit != "g" and unit not in units:
+        have = ", ".join(sorted({*units, "g"}))
+        raise LineError(f"{name} has no unit {unit!r}; use one of: {have}")
+    return ProposedLine(label=label or name, amount=amount, unit=unit, product_name=name,
+                        units=units, food_id=food_id, new_product=body)
+
+
+def check_lines(
+    raws: list[dict], products: dict[str, Product],
+) -> tuple[list[ProposedLine], list[str]]:
+    """Every proposed line checked; errors name the line (1-based) and its label."""
+    if not raws:
+        return [], ["a recipe needs at least one line"]
+    lines: list[ProposedLine] = []
+    errors: list[str] = []
+    for i, raw in enumerate(raws, 1):
+        try:
+            lines.append(check_line(raw, products))
+        except LineError as e:
+            errors.append(f"line {i} ({raw.get('label') or '?'}): {e}")
+    return lines, errors
+
+
+def check_recipe(name: str, servings: int, meal_type: str | None) -> list[str]:
+    errors = []
+    if not (name or "").strip():
+        errors.append("the recipe needs a name")
+    if not 1 <= int(servings) <= SERVINGS_MAX:
+        errors.append(f"servings must be 1 to {SERVINGS_MAX}")
+    if meal_type is not None and meal_type not in MEAL_TYPES:
+        errors.append(f"meal_type must be one of: {', '.join(MEAL_TYPES)}")
+    return errors
+
+
+def product_keys(raws: list[dict]) -> list[str]:
+    return [r["product"].strip() for r in raws if isinstance(r.get("product"), str)]
+
+
+NEW_PRODUCT_MARK = "(ny produkt)"
+
+
+def _unit_text(unit: str) -> str:
+    short = dict(SHOPPING_UNITS)
+    return short.get(unit) or (UNITS[unit][0] if unit in UNITS else unit)
+
+
+def card_line(line: ProposedLine) -> str:
+    """ "1 påse nachochips — 1 förp · Nachochips Santa Maria", new products marked."""
+    text = f"{line.label} — {line.amount:g} {_unit_text(line.unit)} · {line.product_name}"
+    return f"{text} {NEW_PRODUCT_MARK}" if line.new_product is not None else text
+
+
+def recipe_card(
+    head: str, lines: list[ProposedLine], kcal_line: str | None = None,
+) -> str:
+    """The approval card: a heading, every line, then (ticket 05) kcal per portion."""
+    return "\n".join([head, *(f"- {card_line(ln)}" for ln in lines), *([kcal_line] if kcal_line else [])])
+
+
+# ----------------------------------------------------------------------------
 # Loaders: the plain data above, fetched for a reader. `conn` is a user_tx.
 # ----------------------------------------------------------------------------
 
@@ -208,20 +369,29 @@ def line_from_row(r) -> Line:
     )
 
 
-async def load_products(conn, food_ids) -> dict[int, Product]:
-    from api.food_catalog import _FOOD_COLS, food_from_row
+def _product_from_row(r) -> Product:
+    food = food_from_row(r)
+    return Product(id=r["id"], name=food.name, food_group=r["food_group"],
+                   units={s.unit: s.grams for s in food.servings})
 
+
+async def load_products(conn, food_ids) -> dict[int, Product]:
     ids = sorted({int(i) for i in food_ids if i is not None})
     if not ids:
         return {}
     rows = await conn.fetch(
         f"SELECT id, food_group, {_FOOD_COLS} FROM hearth.foods WHERE id = ANY($1::bigint[])", ids,
     )
-    products: dict[int, Product] = {}
-    for r in rows:
-        food = food_from_row(r)
-        products[r["id"]] = Product(
-            id=r["id"], name=food.name, food_group=r["food_group"],
-            units={s.unit: s.grams for s in food.servings},
-        )
-    return products
+    return {r["id"]: _product_from_row(r) for r in rows}
+
+
+async def load_products_by_key(conn, keys) -> dict[str, Product]:
+    """Products by the food key the food search hands out (source:source_id)."""
+    wanted = sorted({k for k in keys if k.partition(":")[0] in PRODUCT_KEY_SOURCES})
+    if not wanted:
+        return {}
+    rows = await conn.fetch(
+        f"SELECT id, food_group, {_FOOD_COLS} FROM hearth.foods "
+        "WHERE source || ':' || source_id = ANY($1::text[])", wanted,
+    )
+    return {f"{r['source']}:{r['source_id']}": _product_from_row(r) for r in rows}

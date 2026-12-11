@@ -35,6 +35,7 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
+from api.agent_core import recipe_tools as recipe
 from api.agent_core import tools as core
 from api.agent_core import shopping_tools as shopping
 from api.agent_core import tracking_tools as tracker
@@ -131,7 +132,8 @@ _AGENT_INSTRUCTIONS = (
     "Shopping list: it is built from the dinners on the calendar (portions = people eating) "
     "plus always-buy items plus free-text extras per Mon–Sun week. To make a week's list, "
     "agree the dinners, put them on the calendar, add anything else with "
-    "propose_add_shopping_items, then show it with get_shopping_list."
+    "propose_add_shopping_items, then show it with get_shopping_list. A dinner the household "
+    "doesn't have yet is built with propose_create_recipe, one product per line."
 )
 
 # stateless_http: each request stands alone (per-request-JWT model). We briefly went
@@ -258,10 +260,6 @@ async def propose_delete_recipe(recipe_id: str) -> dict:
     return _proposal_payload(await core.propose_delete_recipe(await _ctx_from_token(), recipe_id))
 
 
-async def propose_generate_recipe(prompt: str, servings: int = 4) -> dict:
-    return _proposal_payload(await core.propose_generate_recipe(await _ctx_from_token(), prompt, servings))
-
-
 async def propose_import_pool_recipe(public_recipe_id: str) -> dict:
     return _proposal_payload(await core.propose_import_pool_recipe(await _ctx_from_token(), public_recipe_id))
 
@@ -366,7 +364,6 @@ _TOOLS = [
     (propose_rename_recipe, core.propose_rename_recipe),
     (propose_update_recipe_servings, core.propose_update_recipe_servings),
     (propose_delete_recipe, core.propose_delete_recipe),
-    (propose_generate_recipe, core.propose_generate_recipe),
     (propose_import_pool_recipe, core.propose_import_pool_recipe),
     (propose_add_meal_to_calendar, core.propose_add_meal_to_calendar),
     (propose_remove_meal_from_calendar, core.propose_remove_meal_from_calendar),
@@ -380,12 +377,12 @@ _TOOLS = [
 for _wrapper, _core_fn in _TOOLS:
     mcp_app.tool(name=_core_fn.__name__, description=(_core_fn.__doc__ or "").strip())(_wrapper)
 
-# Calorie tracker + shopping list: bound generically from the shared core (same signatures as the
+# Calorie tracker, shopping list and recipes from products: bound generically from the shared core (same signatures as the
 # in-process adapter, see api.agent_core.binding).
 for _core_fn in tracker.READ_TOOLS + shopping.READ_TOOLS:
     mcp_app.tool(name=_core_fn.__name__, description=(_core_fn.__doc__ or "").strip())(
         bind(_core_fn, _ctx_from_token, lambda r: r, str))
-for _core_fn in tracker.WRITE_TOOLS + shopping.WRITE_TOOLS:
+for _core_fn in tracker.WRITE_TOOLS + shopping.WRITE_TOOLS + recipe.WRITE_TOOLS:
     mcp_app.tool(name=_core_fn.__name__, description=(_core_fn.__doc__ or "").strip())(
         bind(_core_fn, _ctx_from_token, _proposal_payload, dict))
 

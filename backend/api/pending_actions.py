@@ -23,10 +23,11 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from api.agent_core.recipe_tools import RECIPE_EXECUTORS
 from api.agent_core.shopping_tools import SHOPPING_EXECUTORS
 from api.agent_core.tracking_tools import TRACKER_EXECUTORS
 from api.auth import CurrentUser, get_current_user
-from api.db import get_current_household_id, service_tx, user_tx
+from api.db import get_current_household_id, user_tx
 
 log = logging.getLogger("pending_actions")
 
@@ -161,117 +162,6 @@ async def _exec_recipe_delete(user: CurrentUser, p: dict) -> ExecResult:
             recipe_id,
         )
     return f"Deleted recipe '{row['name']}'.", {}
-
-
-async def _exec_recipe_create(user: CurrentUser, p: dict) -> ExecResult:
-    """Generate + save a recipe on accept. Defers token spend until the user agrees."""
-    from api.image_gen import schedule_image
-    from api.profile import load_profile
-    from api.recipe_gen import generate_recipe
-
-    prompt = p["prompt"]
-    servings = int(p.get("servings", 4))
-    # Feed the household's allergies/dislikes into generation so a fresh recipe
-    # never contains them (the model also handles non-English terms by meaning).
-    profile = await load_profile(await _resolve_household_id(user))
-    try:
-        gen = await generate_recipe(
-            prompt, allergies=profile.allergies, dislikes=profile.dislikes
-        )
-    except Exception as e:
-        return f"Generation failed: {e}", {}
-
-    async with user_tx(user) as conn:
-        # household_id comes from the JWT — RLS WITH CHECK validates membership.
-        household_id = await conn.fetchval(
-            "SELECT household_id::text FROM public.household_members "
-            "WHERE user_id = $1::uuid LIMIT 1",
-            user.user_id,
-        )
-        recipe_row = await conn.fetchrow(
-            """
-            INSERT INTO hearth.recipes (household_id, name, instructions, servings)
-            VALUES ($1::uuid, $2, $3::jsonb, $4)
-            RETURNING id::text AS id
-            """,
-            household_id, gen.name, gen.instructions, servings,
-        )
-        recipe_id = recipe_row["id"]
-        # LLMs occasionally repeat the same fdc_id under two ingredient names
-        # and occasionally hallucinate fdc_ids that aren't in USDA. Dedup,
-        # then drop hallucinated ones — the FK would otherwise abort the
-        # whole save.
-        grams_by_fdc: dict[int, float] = {}
-        for ing in gen.ingredients:
-            grams_by_fdc[ing.fdc_id] = grams_by_fdc.get(ing.fdc_id, 0.0) + ing.quantity_g
-        if grams_by_fdc:
-            valid_rows = await conn.fetch(
-                "SELECT fdc_id FROM hearth.usda_ingredients "
-                "WHERE fdc_id = ANY($1::int[])",
-                list(grams_by_fdc.keys()),
-            )
-            valid_set = {r["fdc_id"] for r in valid_rows}
-            dropped = [fid for fid in grams_by_fdc if fid not in valid_set]
-            if dropped:
-                log.warning("[recipe.create] dropped hallucinated fdc_ids: %s", dropped)
-            for fdc_id, qty in grams_by_fdc.items():
-                if fdc_id not in valid_set:
-                    continue
-                await conn.execute(
-                    "INSERT INTO hearth.recipe_ingredients (recipe_id, fdc_id, quantity_g) "
-                    "VALUES ($1::uuid, $2, $3)",
-                    recipe_id, fdc_id, qty,
-                )
-
-    # Mirror into the public pool so other households can discover this recipe
-    # via Explore. Auto-share is the project's chosen default. Failures here
-    # never block the user's save.
-    from api.image_gen import schedule_pool_image
-    from api.public_pool import mirror_to_pool
-    public_id = await mirror_to_pool(
-        name=gen.name,
-        ingredients=[{"fdc_id": i.fdc_id, "name": i.name, "quantity_g": i.quantity_g}
-                     for i in gen.ingredients],
-        instructions=gen.instructions,
-        source="llm",
-        originating_household_id=household_id,
-    )
-    # Link the personal copy to its pool origin so the eventual pool image
-    # back-fills here too. No duplicate image gen needed.
-    if public_id:
-        # New pool entry — link the personal copy to it and let the pool
-        # image generation back-fill image_path on this row when done.
-        async with user_tx(user) as conn:
-            await conn.execute(
-                "UPDATE hearth.recipes SET public_origin_id = $1::uuid "
-                "WHERE id = $2::uuid",
-                public_id, recipe_id,
-            )
-        schedule_pool_image(public_id, gen.name)
-    else:
-        # Name already in pool — inherit its image (if any) and link.
-        async with service_tx() as conn:
-            pool_row = await conn.fetchrow(
-                "SELECT id::text AS id, image_path FROM hearth.public_recipes "
-                "WHERE lower(name) = lower($1)",
-                gen.name,
-            )
-        if pool_row:
-            async with user_tx(user) as conn:
-                await conn.execute(
-                    "UPDATE hearth.recipes SET public_origin_id = $1::uuid, "
-                    "image_path = COALESCE(image_path, $2) WHERE id = $3::uuid",
-                    pool_row["id"], pool_row["image_path"], recipe_id,
-                )
-        if not pool_row or not pool_row["image_path"]:
-            # No pool image to inherit — give the user a personal one.
-            schedule_image(recipe_id, gen.name, household_id)
-
-    return (
-        f"Created '{gen.name}' with {len(gen.ingredients)} ingredients "
-        f"and {len(gen.instructions)} steps.",
-        {"recipe_id": recipe_id},
-    )
 
 
 async def _exec_plan_create(user: CurrentUser, p: dict) -> ExecResult:
@@ -534,7 +424,6 @@ _EXECUTORS = {
     "recipe.rename":            _exec_recipe_rename,
     "recipe.servings":          _exec_recipe_servings,
     "recipe.delete":            _exec_recipe_delete,
-    "recipe.create":            _exec_recipe_create,
     "recipe.import_from_pool":  _exec_recipe_import_from_pool,
     # plan.create / plan.delete kept registered so in-flight pending cards
     # can still resolve, but the agent can no longer propose them.
@@ -554,6 +443,8 @@ _EXECUTORS = {
     **TRACKER_EXECUTORS,
     # Week shopping-list extras (shopping.*).
     **SHOPPING_EXECUTORS,
+    # A recipe built from products in chat (recipe.create_from_products).
+    **RECIPE_EXECUTORS,
 }
 
 

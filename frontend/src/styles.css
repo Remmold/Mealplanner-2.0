@@ -1956,7 +1956,7 @@ input[type="checkbox"] {
 .pending-card.pending-accepted .pending-kind { color: var(--sage-dark); }
 .pending-card.pending-rejected .pending-kind { color: var(--taupe-2); }
 .pending-text {
-  color: var(--ink); line-height: 1.4;
+  color: var(--ink); line-height: 1.4; white-space: pre-line;
 }
 .pending-actions {
   display: flex; gap: 6px; justify-content: flex-end;
