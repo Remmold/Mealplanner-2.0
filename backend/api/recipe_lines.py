@@ -387,11 +387,12 @@ async def load_products(conn, food_ids) -> dict[int, Product]:
 
 async def load_products_by_key(conn, keys) -> dict[str, Product]:
     """Products by the food key the food search hands out (source:source_id)."""
-    wanted = sorted({k for k in keys if k.partition(":")[0] in PRODUCT_KEY_SOURCES})
+    wanted = sorted({k.partition(":")[::2] for k in keys if k.partition(":")[0] in PRODUCT_KEY_SOURCES})
     if not wanted:
         return {}
     rows = await conn.fetch(
         f"SELECT id, food_group, {_FOOD_COLS} FROM hearth.foods "
-        "WHERE source || ':' || source_id = ANY($1::text[])", wanted,
+        "WHERE (source, source_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))",
+        [s for s, _ in wanted], [i for _, i in wanted],
     )
     return {f"{r['source']}:{r['source_id']}": _product_from_row(r) for r in rows}

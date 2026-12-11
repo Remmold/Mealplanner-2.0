@@ -1,3 +1,3 @@
-Done: propose_create_recipe (both adapters) + recipe.create_from_products executor (one transaction), Seam 2 checks in recipe_lines, generate-recipe chat action removed; pytest 138 passed, ruff clean, tsc ok, smoke_create_recipe + smoke_shopping passed on the test DB.
-Next: commit, then self-review over 0fcd1ae..HEAD.
+Done: committed c657155 + review fix (product lookup by key uses the (source, source_id) index); pytest 138 passed, ruff clean, tsc ok, smoke_create_recipe and smoke_shopping passed on the test DB.
+Next: none (resolved); by hand: look at a multi-line create-recipe card in the in-app chat.
 Open reds: none.

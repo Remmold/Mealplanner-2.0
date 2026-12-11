@@ -18,3 +18,4 @@
 - Migration 20261212120000 keeps `fdc_id` (nullable) + a unique index on (household_id, range_key, fdc_id) + an insert trigger so the OLD backend keeps ticking between applying the migration on live and the new backend starting. Known gaps: a rollback to the old backend after `food:` ticks exist breaks old GET /checks (null fdc_id); a browser tab open across the deploy can't tick until reload. A later migration can drop the shim column/index/trigger.
 - Apply every new migration on live before the new backend starts; deploy = push to main and needs Andreas's go.
 - Then run `smoke_shopping.py` once inside the live backend, and recreate his 3 dishes (design doc step 6).
+- 04 resolved: create a recipe in chat from products (propose_create_recipe in both adapters, recipe.create_from_products executor in one transaction, Seam 2 checks in recipe_lines, generate-recipe chat action removed, smoke_create_recipe) — c657155
