@@ -114,11 +114,12 @@ def product_shopping_lines(
 
         if total.grams > 0 or not unresolved:
             grams = _ceil(total.grams, GRAMS_STEP)
-            unit_code, unit_label = next(
-                ((code, label) for code, label in SHOPPING_UNITS if product and code in product.units),
-                ("g", "g"),
+            units = product.units if product else {}
+            unit_label, unit_grams = next(
+                ((label, units[code]) for code, label in SHOPPING_UNITS if code in units),
+                ("g", None),
             )
-            quantity = grams if unit_code == "g" else _ceil(total.grams / product.units[unit_code])  # type: ignore[union-attr]
+            quantity = grams if unit_grams is None else _ceil(total.grams / unit_grams)
         else:
             grams = 0
             (unit_label, quantity), unresolved = unresolved[0], unresolved[1:]
