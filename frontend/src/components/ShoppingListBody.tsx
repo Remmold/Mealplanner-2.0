@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, Plus, X } from "lucide-react";
@@ -19,6 +19,7 @@ import { Button, Empty, ErrorBanner, IconButton, Input, Pill } from "./ui";
 
 const LAST_RANGE_KEY = "mp.shoppingRange";
 const EXTRAS = "__extras";
+const POLL_MS = 3000;
 
 // A section header that folds its lines when tapped.
 function SectionHeader({
@@ -54,8 +55,8 @@ export function loadLastShoppingRange(): ShoppingRange | null {
 /**
  * The shopping list for a date range, built from the dinners on the calendar:
  * store sections, ticks, and the week's free-text extras. Rebuilds when the
- * range or `nonce` changes; polls ticks and extras while mounted so both of
- * you see each other's changes in the shop.
+ * range or `nonce` changes; polls ticks and extras every few seconds while
+ * on screen so the household sees each other's ticks in the shop.
  */
 export default function ShoppingListBody({
   start,
@@ -100,14 +101,47 @@ export default function ShoppingListBody({
     return () => { cancelled = true; };
   }, [start, end, nonce]);
 
+  // A poll that overlaps one of our own writes may carry the state from before
+  // it; dropping such polls keeps a fresh tick from flickering back off.
+  const writes = useRef({ pending: 0, gen: 0 });
+  async function write<T>(request: Promise<T>): Promise<T> {
+    const w = writes.current;
+    w.pending++;
+    w.gen++;
+    try {
+      return await request;
+    } finally {
+      w.pending--;
+      w.gen++;
+    }
+  }
+
   const ready = !!shopping;
   useEffect(() => {
     if (!ready) return;
-    const id = window.setInterval(() => {
-      fetchShoppingChecks(shopKey).then((keys) => setChecked(new Set(keys))).catch(() => {});
-      fetchShoppingExtras(start, end).then((xs) => setExtras(() => xs)).catch(() => {});
-    }, 8000);
-    return () => window.clearInterval(id);
+    let cancelled = false;
+    const sync = () => {
+      if (document.hidden || writes.current.pending) return;
+      const gen = writes.current.gen;
+      Promise.all([fetchShoppingChecks(shopKey), fetchShoppingExtras(start, end)])
+        .then(([keys, xs]) => {
+          if (cancelled || writes.current.gen !== gen) return;
+          setChecked(new Set(keys));
+          setExtras(() => xs);
+        })
+        .catch(() => {});
+    };
+    const id = window.setInterval(sync, POLL_MS);
+    // Phones pause timers in the background, so catch up the moment the app is back.
+    const onBack = () => { if (!document.hidden) sync(); };
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
+    };
   }, [ready, shopKey]);
 
   function toggleFold(section: string, collapsed: boolean) {
@@ -128,7 +162,7 @@ export default function ShoppingListBody({
       else next.delete(lineKey);
       return next;
     });
-    setShoppingCheck(shopKey, lineKey, nowChecked).catch((e) => {
+    write(setShoppingCheck(shopKey, lineKey, nowChecked)).catch((e) => {
       setError(e instanceof Error ? e.message : String(e));
       fetchShoppingChecks(shopKey).then((keys) => setChecked(new Set(keys))).catch(() => {});
     });
@@ -142,7 +176,7 @@ export default function ShoppingListBody({
     const nowChecked = !extra.checked;
     if (nowChecked) releaseFold(EXTRAS);
     setExtras((xs) => xs.map((x) => (x.id === extra.id ? { ...x, checked: nowChecked } : x)));
-    setShoppingExtraChecked(extra.id, nowChecked).catch((e) => {
+    write(setShoppingExtraChecked(extra.id, nowChecked)).catch((e) => {
       setError(e instanceof Error ? e.message : String(e));
       setExtras((xs) => xs.map((x) => (x.id === extra.id ? { ...x, checked: !nowChecked } : x)));
     });
@@ -150,7 +184,7 @@ export default function ShoppingListBody({
 
   async function removeExtra(extra: ShoppingExtra) {
     try {
-      await deleteShoppingExtra(extra.id);
+      await write(deleteShoppingExtra(extra.id));
       setExtras((xs) => xs.filter((x) => x.id !== extra.id));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -163,7 +197,7 @@ export default function ShoppingListBody({
     const name = extraName.trim();
     if (!name) return;
     try {
-      const added = await addShoppingExtras(start, [{ name, quantity: extraQty.trim() || null }]);
+      const added = await write(addShoppingExtras(start,[{ name, quantity: extraQty.trim() || null }]));
       setExtras((xs) => [...xs, ...added]);
       setExtraName("");
       setExtraQty("");
