@@ -1209,6 +1209,7 @@ table.table tr:last-child td { border-bottom: none; }
 .min-w-340 { min-width: 340px; }
 .max-w-420 { max-width: 420px; }
 .w-24 { width: 24px; }
+.w-100 { width: 100px; }
 .min-w-100 { min-width: 100px; }
 .min-w-240 { min-width: 240px; }
 .p-3 { padding: var(--space-3); }

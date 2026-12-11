@@ -36,6 +36,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from api.agent_core import tools as core
+from api.agent_core import shopping_tools as shopping
 from api.agent_core import tracking_tools as tracker
 from api.agent_core.binding import bind
 from api.agent_core.context import Proposal, ToolContext
@@ -126,7 +127,11 @@ _AGENT_INSTRUCTIONS = (
     "(Swedish everyday words), get_recent_foods or lookup_barcode, then propose_log_foods "
     "with food_key + amount + one of the food's units; foods not in the database go in as "
     "estimates (name + unit + grams_per_unit + per-100 g values). get_food_day shows the "
-    "day's target, what's left and the entry_ids for changing or removing logged foods."
+    "day's target, what's left and the entry_ids for changing or removing logged foods. "
+    "Shopping list: it is built from the dinners on the calendar (portions = people eating) "
+    "plus always-buy items plus free-text extras per Mon–Sun week. To make a week's list, "
+    "agree the dinners, put them on the calendar, add anything else with "
+    "propose_add_shopping_items, then show it with get_shopping_list."
 )
 
 # stateless_http: each request stands alone (per-request-JWT model). We briefly went
@@ -375,12 +380,12 @@ _TOOLS = [
 for _wrapper, _core_fn in _TOOLS:
     mcp_app.tool(name=_core_fn.__name__, description=(_core_fn.__doc__ or "").strip())(_wrapper)
 
-# Calorie tracker: bound generically from the shared core (same signatures as the
+# Calorie tracker + shopping list: bound generically from the shared core (same signatures as the
 # in-process adapter, see api.agent_core.binding).
-for _core_fn in tracker.READ_TOOLS:
+for _core_fn in tracker.READ_TOOLS + shopping.READ_TOOLS:
     mcp_app.tool(name=_core_fn.__name__, description=(_core_fn.__doc__ or "").strip())(
         bind(_core_fn, _ctx_from_token, lambda r: r, str))
-for _core_fn in tracker.WRITE_TOOLS:
+for _core_fn in tracker.WRITE_TOOLS + shopping.WRITE_TOOLS:
     mcp_app.tool(name=_core_fn.__name__, description=(_core_fn.__doc__ or "").strip())(
         bind(_core_fn, _ctx_from_token, _proposal_payload, dict))
 

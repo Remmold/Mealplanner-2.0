@@ -14,6 +14,7 @@ from __future__ import annotations
 from pydantic_ai import Tool
 
 from api.agent_core import tools as core
+from api.agent_core import shopping_tools as shopping
 from api.agent_core import tracking_tools as tracker
 from api.agent_core.binding import bind
 from api.agent_core.context import Proposal, ToolContext
@@ -137,6 +138,8 @@ def build_chat_toolset(ctx: ToolContext, proposer: PendingProposer) -> list[Tool
 
     pairs += [(bind(fn, _ctx, lambda r: r, str), fn) for fn in tracker.READ_TOOLS]
     pairs += [(bind(fn, _ctx, lambda r: _emit(proposer, r), str), fn) for fn in tracker.WRITE_TOOLS]
+    pairs += [(bind(fn, _ctx, lambda r: r, str), fn) for fn in shopping.READ_TOOLS]
+    pairs += [(bind(fn, _ctx, lambda r: _emit(proposer, r), str), fn) for fn in shopping.WRITE_TOOLS]
     return [
         Tool(
             wrapper,

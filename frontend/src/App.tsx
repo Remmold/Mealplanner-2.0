@@ -9,6 +9,7 @@ import { useAuth } from "./auth/AuthProvider";
 import SignIn from "./auth/SignIn";
 import OAuthConsent from "./auth/OAuthConsent";
 import CreateOrJoinHousehold from "./auth/CreateOrJoinHousehold";
+import SwitchHouseholdPrompt from "./auth/SwitchHouseholdPrompt";
 import ProfileWizard from "./auth/ProfileWizard";
 import WelcomeTour, { resetWelcomeTour, welcomeTourSeen } from "./tutorial/WelcomeTour";
 import { fetchProfile } from "./lib/auth-api";
@@ -279,14 +280,26 @@ export default function App() {
   if (!session) return <SignIn />;
   if (!me) return <LoadingShell />;
 
+  const clearPendingInvite = () => {
+    setPendingInviteToken(null);
+    try { sessionStorage.removeItem("pendingInviteToken"); } catch { /* ignore */ }
+  };
+
   if (!me.household) {
     return (
       <CreateOrJoinHousehold
         pendingInviteToken={pendingInviteToken}
-        onPendingTokenConsumed={() => {
-          setPendingInviteToken(null);
-          try { sessionStorage.removeItem("pendingInviteToken"); } catch { /* ignore */ }
-        }}
+        onPendingTokenConsumed={clearPendingInvite}
+      />
+    );
+  }
+
+  if (pendingInviteToken) {
+    return (
+      <SwitchHouseholdPrompt
+        token={pendingInviteToken}
+        locale={me.household.locale}
+        onDone={clearPendingInvite}
       />
     );
   }

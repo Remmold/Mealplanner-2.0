@@ -1,13 +1,17 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { BookOpen, Check, ChefHat, ChevronLeft, ChevronRight, Plus, Sandwich, Save, ShoppingCart, Sparkles, User, Users, X } from "lucide-react";
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import {
   fetchMeals,
   fetchDayEaters,
   setDayEaters,
   fetchShoppingChecks,
   setShoppingCheck,
+  fetchShoppingExtras,
+  addShoppingExtras,
+  setShoppingExtraChecked,
+  deleteShoppingExtra,
   createMeal,
   updateMeal,
   deleteMeal,
@@ -23,6 +27,7 @@ import {
   type MealEntry,
   type MealPlan,
   type Recipe,
+  type ShoppingExtra,
   type ShoppingList,
 } from "../api";
 import { fetchProfile, type ProfileSummary } from "../lib/auth-api";
@@ -125,6 +130,8 @@ export default function MealPlan({
   // date range, so both of you see each other's ticks while shopping.
   const [shopChecked, setShopChecked] = useState<Set<number>>(new Set());
   const [shopKey, setShopKey] = useState("");
+  const [extraName, setExtraName] = useState("");
+  const [extraQty, setExtraQty] = useState("");
   // Nights with an explicit headcount (1 = just me); the rest default to both.
   const [eaters, setEaters] = useState<Record<string, number>>({});
   const [shoppingBusy, setShoppingBusy] = useState(false);
@@ -371,14 +378,56 @@ export default function MealPlan({
     });
   }
 
-  // Pick up the other person's ticks while the list is open in the shop.
+  function setExtras(update: (extras: ShoppingExtra[]) => ShoppingExtra[]) {
+    setShopping((prev) => (prev ? { ...prev, extras: update(prev.extras ?? []) } : prev));
+  }
+
+  function toggleExtraChecked(extra: ShoppingExtra) {
+    const checked = !extra.checked;
+    setExtras((xs) => xs.map((x) => (x.id === extra.id ? { ...x, checked } : x)));
+    setShoppingExtraChecked(extra.id, checked).catch((e) => {
+      setError(e instanceof Error ? e.message : String(e));
+      setExtras((xs) => xs.map((x) => (x.id === extra.id ? { ...x, checked: !checked } : x)));
+    });
+  }
+
+  async function removeExtra(extra: ShoppingExtra) {
+    try {
+      await deleteShoppingExtra(extra.id);
+      setExtras((xs) => xs.filter((x) => x.id !== extra.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // New extras go on the week the list starts in.
+  async function addExtra(e: FormEvent) {
+    e.preventDefault();
+    const name = extraName.trim();
+    if (!name || !shopKey) return;
+    try {
+      const added = await addShoppingExtras(shopKey.split("_")[0], [
+        { name, quantity: extraQty.trim() || null },
+      ]);
+      setExtras((xs) => [...xs, ...added]);
+      setExtraName("");
+      setExtraQty("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // Pick up the other person's ticks and extras while the list is open in the shop.
+  const shopReady = !!shopping;
   useEffect(() => {
-    if (!shopOpen || !shopping || !shopKey) return;
+    if (!shopOpen || !shopReady || !shopKey) return;
+    const [start, end] = shopKey.split("_");
     const id = window.setInterval(() => {
       fetchShoppingChecks(shopKey).then((ids) => setShopChecked(new Set(ids))).catch(() => {});
+      fetchShoppingExtras(start, end).then((xs) => setExtras(() => xs)).catch(() => {});
     }, 8000);
     return () => window.clearInterval(id);
-  }, [shopOpen, shopping, shopKey]);
+  }, [shopOpen, shopReady, shopKey]);
 
   function openShopping(start: string = TODAY_MONDAY, end: string = addDays(TODAY_MONDAY, 6)) {
     setShopStart(start);
@@ -404,8 +453,9 @@ export default function MealPlan({
     return Math.floor(ms / 86_400_000) + 1;
   }, [shopStart, shopEnd]);
 
+  const shopExtras = shopping?.extras ?? [];
   const shopItemCount = shopping
-    ? shopping.categories.reduce((n, c) => n + c.items.length, 0)
+    ? shopping.categories.reduce((n, c) => n + c.items.length, 0) + shopExtras.length
     : 0;
 
   // ---------------------------------------------------------------
@@ -1210,7 +1260,7 @@ export default function MealPlan({
                 <h4 className="m-0">{t("mealplan.shopping.yourList")}</h4>
                 <Pill>{t("mealplan.shopping.itemCount", { count: shopItemCount })}</Pill>
               </div>
-              {shopping.categories.length === 0 && (
+              {shopItemCount === 0 && (
                 <Empty>{t("mealplan.shopping.noItems")}</Empty>
               )}
               {shopping.categories.map((cat) => (
@@ -1238,6 +1288,51 @@ export default function MealPlan({
                   })}
                 </div>
               ))}
+
+              <div className="mb-2">
+                <div className="shop-cat-header">
+                  <span>{t("mealplan.shopping.extrasHeading")}</span>
+                  <span className="shop-cat-count">{shopExtras.length}</span>
+                </div>
+                {shopExtras.map((extra) => (
+                  <label key={extra.id} className={`shop-row ${extra.checked ? "checked" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={extra.checked}
+                      onChange={() => toggleExtraChecked(extra)}
+                    />
+                    <span className="flex-1">{extra.name}</span>
+                    {extra.quantity && (
+                      <span className={`shop-qty ${extra.checked ? "checked" : ""}`}>{extra.quantity}</span>
+                    )}
+                    <IconButton
+                      aria-label={t("mealplan.shopping.extraRemove")}
+                      onClick={(e) => { e.preventDefault(); void removeExtra(extra); }}
+                    >
+                      <X size={14} />
+                    </IconButton>
+                  </label>
+                ))}
+                <form className="row gap-2 mt-2 items-center" onSubmit={addExtra}>
+                  <Input
+                    className="flex-1"
+                    value={extraName}
+                    onChange={(e) => setExtraName(e.target.value)}
+                    placeholder={t("mealplan.shopping.extraName")}
+                    maxLength={120}
+                  />
+                  <Input
+                    className="w-100"
+                    value={extraQty}
+                    onChange={(e) => setExtraQty(e.target.value)}
+                    placeholder={t("mealplan.shopping.extraQty")}
+                    maxLength={40}
+                  />
+                  <Button type="submit" size="sm" disabled={!extraName.trim()}>
+                    <Plus size={14} /> {t("mealplan.shopping.extraAdd")}
+                  </Button>
+                </form>
+              </div>
             </div>
           )}
         </div>

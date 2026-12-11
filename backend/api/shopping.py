@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from datetime import date, timedelta
+from uuid import UUID
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,6 +15,8 @@ from pydantic import BaseModel, Field
 from api.auth import CurrentUser, get_current_user
 from api.db import get_current_household_id, user_tx
 from api.models import (
+    ShoppingExtraIn,
+    ShoppingExtraOut,
     ShoppingListCategory,
     ShoppingListItem,
     ShoppingListOut,
@@ -410,3 +414,103 @@ async def list_ingredient_units():
         }
         for fdc_id, u in catalog_cache.get_units().items()
     }
+
+
+# ----------------------------------------------------------------------------
+# Extras: free-text items for a Mon–Sun week, outside the planned dinners
+# ----------------------------------------------------------------------------
+
+
+def monday_of(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+
+def _extra_out(r) -> ShoppingExtraOut:
+    return ShoppingExtraOut(
+        id=r["id"], week_start=r["week_start"], name=r["name"],
+        quantity=r["quantity"], checked=r["checked"],
+    )
+
+
+async def extras_for_range(conn: asyncpg.Connection, start: date, end: date) -> list[ShoppingExtraOut]:
+    """Extras of every week the range touches, oldest week first."""
+    rows = await conn.fetch(
+        "SELECT id::text AS id, week_start, name, quantity, checked "
+        "FROM hearth.shopping_extras WHERE week_start BETWEEN $1 AND $2 "
+        "ORDER BY week_start, created_at",
+        monday_of(start), end,
+    )
+    return [_extra_out(r) for r in rows]
+
+
+class ShoppingExtraCheck(BaseModel):
+    checked: bool
+
+
+@router.get("/extras", response_model=list[ShoppingExtraOut])
+async def list_extras(
+    start: date = Query(...),
+    end: date = Query(...),
+    user: CurrentUser = Depends(get_current_user),
+):
+    if end < start:
+        raise HTTPException(400, "end must be on or after start")
+    async with user_tx(user) as conn:
+        return await extras_for_range(conn, start, end)
+
+
+@router.post("/extras", response_model=list[ShoppingExtraOut], status_code=201)
+async def add_extras(
+    items: list[ShoppingExtraIn],
+    week_of: date = Query(..., description="Any day in the Mon–Sun week the items are for"),
+    user: CurrentUser = Depends(get_current_user),
+    household_id: str = Depends(get_current_household_id),
+):
+    if not items:
+        raise HTTPException(400, "At least one item required")
+    week_start = monday_of(week_of)
+    async with user_tx(user) as conn:
+        rows = [
+            await conn.fetchrow(
+                """
+                INSERT INTO hearth.shopping_extras
+                    (household_id, week_start, name, quantity, created_by)
+                VALUES ($1::uuid, $2, $3, $4, $5::uuid)
+                RETURNING id::text AS id, week_start, name, quantity, checked
+                """,
+                household_id, week_start, it.name.strip(),
+                (it.quantity or "").strip() or None, user.user_id,
+            )
+            for it in items
+        ]
+    return [_extra_out(r) for r in rows]
+
+
+@router.patch("/extras/{extra_id}", response_model=ShoppingExtraOut)
+async def check_extra(
+    extra_id: UUID,
+    body: ShoppingExtraCheck,
+    user: CurrentUser = Depends(get_current_user),
+):
+    async with user_tx(user) as conn:
+        row = await conn.fetchrow(
+            "UPDATE hearth.shopping_extras SET checked = $1 WHERE id = $2::uuid "
+            "RETURNING id::text AS id, week_start, name, quantity, checked",
+            body.checked, str(extra_id),
+        )
+    if row is None:
+        raise HTTPException(404, "Item not found")
+    return _extra_out(row)
+
+
+@router.delete("/extras/{extra_id}", status_code=204)
+async def delete_extra(
+    extra_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+):
+    async with user_tx(user) as conn:
+        result = await conn.execute(
+            "DELETE FROM hearth.shopping_extras WHERE id = $1::uuid", str(extra_id),
+        )
+    if result.endswith(" 0"):
+        raise HTTPException(404, "Item not found")

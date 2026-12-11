@@ -426,9 +426,19 @@ export interface ShoppingListCategory {
   items: ShoppingListItem[];
 }
 
+// A free-text item for one Mon–Sun week ("Milk" / "2 l"), outside the dinners.
+export interface ShoppingExtra {
+  id: string;
+  week_start: string;
+  name: string;
+  quantity: string | null;
+  checked: boolean;
+}
+
 export interface ShoppingList {
   categories: ShoppingListCategory[];
   missing_recipes: string[];
+  extras: ShoppingExtra[];
 }
 
 export async function generateShoppingList(
@@ -671,6 +681,42 @@ export async function setShoppingCheck(rangeKey: string, fdcId: number, checked:
     body: JSON.stringify({ range_key: rangeKey, fdc_id: fdcId, checked }),
   });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+}
+
+export async function fetchShoppingExtras(start: string, end: string): Promise<ShoppingExtra[]> {
+  const qs = new URLSearchParams({ start, end }).toString();
+  const res = await authFetch(`/shopping-lists/extras?${qs}`);
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+/** Adds items to the Mon–Sun week containing `weekOf`. */
+export async function addShoppingExtras(
+  weekOf: string,
+  items: { name: string; quantity: string | null }[],
+): Promise<ShoppingExtra[]> {
+  const qs = new URLSearchParams({ week_of: weekOf }).toString();
+  const res = await authFetch(`/shopping-lists/extras?${qs}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(items),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+export async function setShoppingExtraChecked(id: string, checked: boolean): Promise<void> {
+  const res = await authFetch(`/shopping-lists/extras/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ checked }),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+}
+
+export async function deleteShoppingExtra(id: string): Promise<void> {
+  const res = await authFetch(`/shopping-lists/extras/${id}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 204) throw new Error(`${res.status} ${res.statusText}`);
 }
 
 export interface MealPlan {

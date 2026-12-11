@@ -79,14 +79,32 @@ export async function createHousehold(
   );
 }
 
+export interface InvitePreview {
+  household_name: string;
+  current_household_name: string | null;
+  already_member: boolean;
+  recipes_to_move: number;
+  blocked_reason: string | null;
+}
+
+export async function previewInvite(token: string): Promise<InvitePreview> {
+  return ok<InvitePreview>(
+    await authFetch(`/households/join/${encodeURIComponent(token)}`),
+    "preview invite",
+  );
+}
+
+// `switchHousehold` is required when the caller already has a household:
+// the backend moves them out of it (recipes come along if they were alone).
 export async function joinHouseholdByToken(
   token: string,
   locale: Locale = "en",
+  switchHousehold = false,
 ): Promise<HouseholdInfo> {
   return ok<HouseholdInfo>(
     await authFetch(`/households/join/${encodeURIComponent(token)}`, {
       method: "POST",
-      body: JSON.stringify({ locale }),
+      body: JSON.stringify({ locale, switch: switchHousehold }),
     }),
     "join household",
   );

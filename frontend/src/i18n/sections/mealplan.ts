@@ -108,6 +108,11 @@ export const mealplanEn = {
     pantryCheck_one: "Check pantry · {{count}} staple the week uses",
     pantryCheck_other: "Check pantry · {{count}} staples the week uses",
     approxGrams: "({{grams}} g)",
+    extrasHeading: "Extras",
+    extraName: "Add something else…",
+    extraQty: "Amount",
+    extraAdd: "Add",
+    extraRemove: "Remove",
   },
 
   profileCard: {
@@ -250,6 +255,11 @@ export const mealplanSv: typeof mealplanEn = {
     pantryCheck_one: "Kolla skafferiet · {{count}} basvara veckan använder",
     pantryCheck_other: "Kolla skafferiet · {{count}} basvaror veckan använder",
     approxGrams: "({{grams}} g)",
+    extrasHeading: "Övrigt",
+    extraName: "Lägg till något annat…",
+    extraQty: "Mängd",
+    extraAdd: "Lägg till",
+    extraRemove: "Ta bort",
   },
 
   profileCard: {

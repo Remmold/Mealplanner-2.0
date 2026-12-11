@@ -1,6 +1,6 @@
 from datetime import date
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Product(BaseModel):
@@ -202,9 +202,26 @@ class ShoppingListCategory(BaseModel):
     items: list[ShoppingListItem]
 
 
+class ShoppingExtraIn(BaseModel):
+    """A free-text item for a week's list, e.g. "Milk" / "2 l" or "Toilet paper"."""
+
+    name: str = Field(min_length=1, max_length=120)
+    quantity: str | None = Field(None, max_length=40)
+
+
+class ShoppingExtraOut(BaseModel):
+    id: str
+    week_start: date
+    name: str
+    quantity: str | None = None
+    checked: bool = False
+
+
 class ShoppingListOut(BaseModel):
     categories: list[ShoppingListCategory]
     missing_recipes: list[str] = []
+    # Only filled by the date-range list (/meals/shopping-list).
+    extras: list[ShoppingExtraOut] = []
 
 
 # --- Shopping list template (household baseline) ---

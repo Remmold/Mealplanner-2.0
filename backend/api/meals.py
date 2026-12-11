@@ -286,9 +286,10 @@ async def shopping_list_for_range(
     user: CurrentUser = Depends(get_current_user),
     household_id: str = Depends(get_current_household_id),
 ):
-    """Aggregate meals between start..end into a single store-ordered list."""
+    """Aggregate meals between start..end into a single store-ordered list,
+    plus the free-text extras of the weeks the range touches."""
     from api.models import ShoppingRecipeSelection
-    from api.shopping import generate_shopping_list
+    from api.shopping import extras_for_range, generate_shopping_list
 
     if end < start:
         raise HTTPException(400, "end must be on or after start")
@@ -300,9 +301,7 @@ async def shopping_list_for_range(
             "WHERE plan_date BETWEEN $1::date AND $2::date",
             start, end,
         )
-
-    if not rows:
-        raise HTTPException(400, "No meals on the calendar in that range")
+        extras = await extras_for_range(conn, start, end)
 
     totals: dict[str, float] = {}
     for r in rows:
@@ -312,9 +311,11 @@ async def shopping_list_for_range(
         ShoppingRecipeSelection(recipe_id=rid, portions=pts)
         for rid, pts in totals.items()
     ]
-    return await generate_shopping_list(
+    out = await generate_shopping_list(
         selections,
         user=user,
         household_id=household_id,
         include_template=include_template,
     )
+    out.extras = extras
+    return out
